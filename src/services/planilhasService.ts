@@ -113,15 +113,20 @@ const STORAGE_KEYS = {
 const CHAVE_MES_SIMULADOR_CAIXA = 'simulador-cartoes'
 const CHAVE_LOCAL_SIMULADOR_CAIXA = '@fin_simulador_cartoes'
 
+export type LancamentoPixSimulador = { id: string; descricao: string; valor: number }
+
 export type DadosSimuladorCaixa = {
   valor_cartoes: number
   valor_contas: number
   valor_dinheiro: number
+  /** Soma de `lancamentos_pix`; mantido na coluna para compatibilidade. */
   valor_pix: number
   valor_conta_corrente: number
   valor_salario: number
   valor_necessario: number
   cartoes_selecionados: string[]
+  /** Opcional para aceitar dados antigos; o carregamento sempre devolve uma lista. */
+  lancamentos_pix?: LancamentoPixSimulador[]
 }
 
 const SIMULADOR_CAIXA_VAZIO: DadosSimuladorCaixa = {
@@ -132,7 +137,28 @@ const SIMULADOR_CAIXA_VAZIO: DadosSimuladorCaixa = {
   valor_conta_corrente: 0,
   valor_salario: 0,
   valor_necessario: 0,
-  cartoes_selecionados: []
+  cartoes_selecionados: [],
+  lancamentos_pix: []
+}
+
+export function somarLancamentosPix(lancamentos: LancamentoPixSimulador[]) {
+  return lancamentos.reduce((soma, item) => soma + (Number(item.valor) || 0), 0)
+}
+
+function normalizarLancamentosPix(bruto: unknown, valorPixLegado: number): LancamentoPixSimulador[] {
+  const lancamentos = Array.isArray(bruto)
+    ? bruto
+      .filter((item): item is Record<string, unknown> => !!item && typeof item === 'object')
+      .map((item) => ({
+        id: typeof item.id === 'string' && item.id ? item.id : gerarUuidPoker(),
+        descricao: typeof item.descricao === 'string' ? item.descricao : '',
+        valor: Number(item.valor) || 0
+      }))
+      .filter((item) => item.valor !== 0)
+    : []
+  // Registro antigo: só havia um valor único de PIX.
+  if (lancamentos.length === 0 && valorPixLegado > 0) return [{ id: gerarUuidPoker(), descricao: 'PIX', valor: valorPixLegado }]
+  return lancamentos
 }
 
 export function limparCacheDadosRemotos(): void {
@@ -281,26 +307,38 @@ export async function carregarSimuladorCaixa(): Promise<DadosSimuladorCaixa> {
     if (error) throw error
     if (data) {
       let cartoesSelecionados: string[] = []
+      let lancamentosBrutos: unknown = null
       try {
         const metadados = JSON.parse(data.observacao || '{}')
         if (Array.isArray(metadados.cartoes_selecionados)) cartoesSelecionados = metadados.cartoes_selecionados
+        lancamentosBrutos = metadados.lancamentos_pix
       } catch { /* Registro antigo sem configuração do seletor. */ }
+      const lancamentosPix = normalizarLancamentosPix(lancamentosBrutos, Number(data.valor_pix) || 0)
       const simulador: DadosSimuladorCaixa = {
         valor_cartoes: Number(data.valor_cartoes) || 0,
         valor_contas: Number(data.valor_contas) || 0,
         valor_dinheiro: Number(data.valor_dinheiro) || 0,
-        valor_pix: Number(data.valor_pix) || 0,
+        valor_pix: somarLancamentosPix(lancamentosPix),
         valor_conta_corrente: Number(data.valor_conta_corrente) || 0,
         valor_salario: Number(data.valor_salario) || 0,
         valor_necessario: Number(data.valor_necessario) || 0,
-        cartoes_selecionados: cartoesSelecionados
+        cartoes_selecionados: cartoesSelecionados,
+        lancamentos_pix: lancamentosPix
       }
       setLocalItem(CHAVE_LOCAL_SIMULADOR_CAIXA, simulador)
       return simulador
     }
   }
 
-  return getLocalItem(CHAVE_LOCAL_SIMULADOR_CAIXA, SIMULADOR_CAIXA_VAZIO)
+  const local = getLocalItem<DadosSimuladorCaixa>(CHAVE_LOCAL_SIMULADOR_CAIXA, SIMULADOR_CAIXA_VAZIO)
+  const lancamentosLocais = normalizarLancamentosPix(local.lancamentos_pix, Number(local.valor_pix) || 0)
+  return {
+    ...SIMULADOR_CAIXA_VAZIO,
+    ...local,
+    cartoes_selecionados: Array.isArray(local.cartoes_selecionados) ? local.cartoes_selecionados : [],
+    lancamentos_pix: lancamentosLocais,
+    valor_pix: somarLancamentosPix(lancamentosLocais)
+  }
 }
 
 export async function salvarSimuladorCaixa(simulador: DadosSimuladorCaixa): Promise<void> {
@@ -309,6 +347,8 @@ export async function salvarSimuladorCaixa(simulador: DadosSimuladorCaixa): Prom
   const usuarioId = userData?.user?.id
   if (!usuarioId) throw new Error('Faça login para salvar o simulador no banco.')
 
+  const lancamentosPix = Array.isArray(simulador.lancamentos_pix) ? simulador.lancamentos_pix : []
+  simulador = { ...simulador, lancamentos_pix: lancamentosPix, valor_pix: somarLancamentosPix(lancamentosPix) }
   const { error } = await (supabase as any)
     .from('fechamentos_mensais')
     .upsert({
@@ -321,7 +361,7 @@ export async function salvarSimuladorCaixa(simulador: DadosSimuladorCaixa): Prom
       valor_conta_corrente: simulador.valor_conta_corrente,
       valor_salario: simulador.valor_salario,
       valor_necessario: simulador.valor_necessario,
-      observacao: JSON.stringify({ cartoes_selecionados: simulador.cartoes_selecionados })
+      observacao: JSON.stringify({ cartoes_selecionados: simulador.cartoes_selecionados, lancamentos_pix: lancamentosPix })
     }, { onConflict: 'usuario_id, mes_ano' })
   if (error) throw error
 

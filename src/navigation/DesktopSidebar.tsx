@@ -1,16 +1,17 @@
 import { Image, ScrollView, StyleSheet, Text, TouchableOpacity, View } from 'react-native'
-import { Ionicons } from '@expo/vector-icons'
+import { Ionicons, MaterialCommunityIcons } from '@expo/vector-icons'
 import type { BottomTabBarProps } from '@react-navigation/bottom-tabs'
 import { colors } from '../theme'
 import type { ModuleAccess, ModuleKey } from '../services/ModuleAccessProvider'
 import { notify } from '../utils/notify'
 
 type Icone = keyof typeof Ionicons.glyphMap
+type IconeMci = keyof typeof MaterialCommunityIcons.glyphMap
 
-const MODULOS: { rota: string; rotulo: string; icone: Icone; iconeAtivo: Icone; modulo: ModuleKey | null }[] = [
+const MODULOS: { rota: string; rotulo: string; icone: Icone; iconeAtivo: Icone; mci?: { icone: IconeMci; iconeAtivo: IconeMci }; modulo: ModuleKey | null }[] = [
   { rota: 'TodoTab', rotulo: 'Todo List', icone: 'checkbox-outline', iconeAtivo: 'checkbox', modulo: 'todo' },
   { rota: 'AgendaTab', rotulo: 'Agenda', icone: 'calendar-outline', iconeAtivo: 'calendar', modulo: 'agenda' },
-  { rota: 'PokerTab', rotulo: 'Poker', icone: 'diamond-outline', iconeAtivo: 'diamond', modulo: 'financeiro' },
+  { rota: 'PokerTab', rotulo: 'Poker', icone: 'diamond-outline', iconeAtivo: 'diamond', mci: { icone: 'cards-spade-outline', iconeAtivo: 'cards-spade' }, modulo: 'poker' },
   { rota: 'FinanceiroTab', rotulo: 'Financeiro', icone: 'wallet-outline', iconeAtivo: 'wallet', modulo: 'financeiro' }
 ]
 
@@ -57,7 +58,11 @@ export function DesktopSidebar({ state, navigation, acesso }: BottomTabBarProps 
                 onPress={() => abrir(item.rota, item.modulo, item.rota === 'FinanceiroTab' ? { screen: subAtiva } : undefined)}
                 style={[styles.item, ativo && styles.itemAtivo]}
               >
-                <Ionicons name={ativo ? item.iconeAtivo : item.icone} size={19} color={bloqueado ? '#94A3B8' : ativo ? colors.primary : colors.textSecondary} />
+                {item.mci ? (
+                  <MaterialCommunityIcons name={ativo ? item.mci.iconeAtivo : item.mci.icone} size={19} color={bloqueado ? '#94A3B8' : ativo ? colors.primary : colors.textSecondary} />
+                ) : (
+                  <Ionicons name={ativo ? item.iconeAtivo : item.icone} size={19} color={bloqueado ? '#94A3B8' : ativo ? colors.primary : colors.textSecondary} />
+                )}
                 <Text style={[styles.itemTexto, ativo && styles.itemTextoAtivo, bloqueado && { color: '#94A3B8' }]}>{item.rotulo}</Text>
                 {bloqueado && <Ionicons name="lock-closed" size={12} color="#94A3B8" />}
               </TouchableOpacity>

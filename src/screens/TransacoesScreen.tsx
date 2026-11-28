@@ -1,6 +1,7 @@
 import { useCallback, useState } from 'react'
 import { FlatList, RefreshControl, ScrollView, StyleSheet, Text, TouchableOpacity, View } from 'react-native'
 import { useFocusEffect, useNavigation } from '@react-navigation/native'
+import { useSafeAreaInsets } from 'react-native-safe-area-context'
 import { NativeStackNavigationProp } from '@react-navigation/native-stack'
 import { Ionicons } from '@expo/vector-icons'
 import { supabase } from '../services/supabase'
@@ -40,6 +41,9 @@ export function TransacoesScreen() {
   const [abaVisualizacao, setAbaVisualizacao] = useState<'lancamentos' | 'analise'>('lancamentos')
   // No computador, lançamentos e análise aparecem lado a lado, sem alternância.
   const desktop = useLayoutMode().modo === 'desktop'
+  // No celular a barra de abas flutua sobre o conteúdo (altura 62 + 8 de margem).
+  const insets = useSafeAreaInsets()
+  const espacoBarraAbas = desktop ? undefined : { paddingBottom: 62 + 8 + insets.bottom + 24 }
   const [transacoes, setTransacoes] = useState<TransacaoComRelacoes[]>([])
   const [loading, setLoading] = useState(true)
   const [refreshing, setRefreshing] = useState(false)
@@ -179,7 +183,7 @@ export function TransacoesScreen() {
             data={transacoesFiltradas}
             keyExtractor={(item) => item.id}
             refreshControl={<RefreshControl refreshing={refreshing} onRefresh={() => { setRefreshing(true); carregarTransacoes() }} />}
-            contentContainerStyle={styles.list}
+            contentContainerStyle={[styles.list, espacoBarraAbas]}
             ListEmptyComponent={
               !loading ? (
                 <View style={styles.emptyContainer}>
@@ -224,7 +228,7 @@ export function TransacoesScreen() {
       )}
       {(desktop || abaVisualizacao === 'analise') && (
         /* MODO ANÁLISE DE GASTOS */
-        <ScrollView style={desktop ? styles.desktopColunaAnalise : undefined} contentContainerStyle={styles.analiseScroll}>
+        <ScrollView style={desktop ? styles.desktopColunaAnalise : undefined} contentContainerStyle={[styles.analiseScroll, espacoBarraAbas]}>
           {/* Card Resumo da Análise */}
           <View style={styles.analiseTotalCard}>
             <Text style={styles.analiseTotalLabel}>Total em Despesas Analisadas</Text>

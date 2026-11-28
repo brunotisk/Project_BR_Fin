@@ -48,9 +48,9 @@ export type Database = {
         Relationships: Relacao[]
       }
       preferencias_acesso_modulos: {
-        Row: { usuario_id: string; todo_lista_ativo: boolean; agenda_ativo: boolean; financeiro_ativo: boolean; atualizado_em: string }
-        Insert: { usuario_id: string; todo_lista_ativo?: boolean; agenda_ativo?: boolean; financeiro_ativo?: boolean; atualizado_em?: string }
-        Update: { usuario_id?: string; todo_lista_ativo?: boolean; agenda_ativo?: boolean; financeiro_ativo?: boolean; atualizado_em?: string }
+        Row: { usuario_id: string; todo_lista_ativo: boolean; agenda_ativo: boolean; financeiro_ativo: boolean; poker_ativo: boolean; atualizado_em: string }
+        Insert: { usuario_id: string; todo_lista_ativo?: boolean; agenda_ativo?: boolean; financeiro_ativo?: boolean; poker_ativo?: boolean; atualizado_em?: string }
+        Update: { usuario_id?: string; todo_lista_ativo?: boolean; agenda_ativo?: boolean; financeiro_ativo?: boolean; poker_ativo?: boolean; atualizado_em?: string }
         Relationships: Relacao[]
       }
       poker_dias_bloqueados: {

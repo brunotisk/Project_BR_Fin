@@ -12,17 +12,20 @@ import {
   View
 } from 'react-native'
 import { useFocusEffect } from '@react-navigation/native'
+import { useSafeAreaInsets } from 'react-native-safe-area-context'
 import { Ionicons } from '@expo/vector-icons'
 import { colors } from '../theme'
 import { useLayoutMode } from '../services/LayoutModeProvider'
-import { notify } from '../utils/notify'
+import { confirmar, notify } from '../utils/notify'
 import {
   carregarCartoesControle,
   carregarMesCartoesControleSelecionado,
   carregarSimuladorCaixa,
   DadosSimuladorCaixa,
   gerarUuidPoker,
+  LancamentoPixSimulador,
   salvarSimuladorCaixa,
+  somarLancamentosPix,
   salvarCartoesControle,
   salvarMesCartoesControleSelecionado
 } from '../services/planilhasService'
@@ -91,6 +94,14 @@ function obterOpcoesMesesControle() {
 
 const OPCOES_MESES_CONTROLE = obterOpcoesMesesControle()
 
+/** "Dezembro 2026" → "dez/26". */
+function abreviarMesControle(valor: string) {
+  const [nome, ano] = valor.split(' ')
+  const indice = NOMES_MESES_CONTROLE.findIndex((mes) => mes.toLowerCase() === (nome || '').toLowerCase())
+  const abreviado = indice >= 0 ? MESES_ABREVIADOS_CONTROLE[indice] : (nome || '').slice(0, 3).toLowerCase()
+  return ano ? `${abreviado}/${ano.slice(-2)}` : abreviado
+}
+
 type OpcaoCartaoSimulador = {
   chave: string
   mes: string
@@ -99,8 +110,13 @@ type OpcaoCartaoSimulador = {
 }
 
 type CampoValorSimulador = 'valor_cartoes' | 'valor_contas' | 'valor_dinheiro' | 'valor_pix' | 'valor_conta_corrente' | 'valor_salario'
-type ValoresEntradaSimulador = Record<Exclude<CampoValorSimulador, 'valor_cartoes'>, string>
+// O PIX é a soma dos lançamentos individuais, então não tem campo de texto próprio.
+type CampoEntradaSimulador = Exclude<CampoValorSimulador, 'valor_cartoes' | 'valor_pix'>
+type FonteTransferenciaSimulador = Exclude<CampoValorSimulador, 'valor_pix'>
+type ValoresEntradaSimulador = Record<CampoEntradaSimulador, string>
 type SituacaoPagamentoCartao = 'pago' | 'nao_pago' | 'vencida'
+
+const ENTRADAS_SIMULADOR_VAZIAS: ValoresEntradaSimulador = { valor_contas: '', valor_dinheiro: '', valor_conta_corrente: '', valor_salario: '' }
 
 const SIMULADOR_INICIAL: DadosSimuladorCaixa = {
   valor_cartoes: 0,
@@ -110,7 +126,8 @@ const SIMULADOR_INICIAL: DadosSimuladorCaixa = {
   valor_conta_corrente: 0,
   valor_salario: 0,
   valor_necessario: 0,
-  cartoes_selecionados: []
+  cartoes_selecionados: [],
+  lancamentos_pix: []
 }
 
 function normalizarMesSelecionado(mesSalvo: string) {
@@ -121,6 +138,7 @@ function normalizarMesSelecionado(mesSalvo: string) {
 
 export function CartoesControleScreen() {
   const desktop = useLayoutMode().modo === 'desktop'
+  const insets = useSafeAreaInsets()
   const [mesAtual, setMesAtual] = useState(() => normalizarMesSelecionado(carregarMesCartoesControleSelecionado()))
   const [vigentes, setVigentes] = useState<CartaoControleItem[]>([])
   const [detalhados, setDetalhados] = useState<CartaoControleItem[]>([])
@@ -132,14 +150,15 @@ export function CartoesControleScreen() {
   const [copiandoCartoes, setCopiandoCartoes] = useState(false)
   const [opcoesCartoesSimulador, setOpcoesCartoesSimulador] = useState<OpcaoCartaoSimulador[]>([])
   const [simulador, setSimulador] = useState<DadosSimuladorCaixa>(SIMULADOR_INICIAL)
-  const [valoresEntradaSimulador, setValoresEntradaSimulador] = useState<ValoresEntradaSimulador>({
-    valor_contas: '', valor_dinheiro: '', valor_pix: '', valor_conta_corrente: '', valor_salario: ''
-  })
-  const [valoresAnterioresSimulador, setValoresAnterioresSimulador] = useState<ValoresEntradaSimulador>({
-    valor_contas: '', valor_dinheiro: '', valor_pix: '', valor_conta_corrente: '', valor_salario: ''
-  })
-  const [fontesSelecionadasSimulador, setFontesSelecionadasSimulador] = useState<CampoValorSimulador[]>([])
+  const [valoresEntradaSimulador, setValoresEntradaSimulador] = useState<ValoresEntradaSimulador>(ENTRADAS_SIMULADOR_VAZIAS)
+  const [valoresAnterioresSimulador, setValoresAnterioresSimulador] = useState<ValoresEntradaSimulador>(ENTRADAS_SIMULADOR_VAZIAS)
+  const [fontesSelecionadasSimulador, setFontesSelecionadasSimulador] = useState<FonteTransferenciaSimulador[]>([])
+  const [lancamentosPix, setLancamentosPix] = useState<LancamentoPixSimulador[]>([])
+  const [pixSelecionados, setPixSelecionados] = useState<string[]>([])
+  const [novoPixDescricao, setNovoPixDescricao] = useState('')
+  const [novoPixValor, setNovoPixValor] = useState('')
   const [seletorCartoesAberto, setSeletorCartoesAberto] = useState(false)
+  const [listaPixAberta, setListaPixAberta] = useState(false)
   const [salvandoSimulador, setSalvandoSimulador] = useState(false)
   const [resetandoSimulador, setResetandoSimulador] = useState(false)
 
@@ -193,8 +212,14 @@ export function CartoesControleScreen() {
           item
         }))
       }))
-      const opcoesUnicas = new Map(opcoes.flat().map((opcao) => [opcao.chave, opcao]))
+      // Faturas já pagas não entram no simulador.
+      const opcoesUnicas = new Map(opcoes.flat().filter((opcao) => opcao.item.situacao_pagamento !== 'pago').map((opcao) => [opcao.chave, opcao]))
       setOpcoesCartoesSimulador(Array.from(opcoesUnicas.values()))
+      // Remove da seleção cartões que deixaram de estar disponíveis (ex.: marcados como pagos).
+      setSimulador((atual) => {
+        const validos = atual.cartoes_selecionados.filter((chave) => opcoesUnicas.has(chave))
+        return validos.length === atual.cartoes_selecionados.length ? atual : { ...atual, cartoes_selecionados: validos }
+      })
     } catch (erro) {
       console.warn('Erro ao carregar cartões do simulador:', erro)
     }
@@ -204,10 +229,11 @@ export function CartoesControleScreen() {
     try {
       const dados = await carregarSimuladorCaixa()
       setSimulador(dados)
+      setLancamentosPix(dados.lancamentos_pix || [])
+      setPixSelecionados([])
       const valoresCarregados = {
         valor_contas: dados.valor_contas ? String(dados.valor_contas) : '',
         valor_dinheiro: dados.valor_dinheiro ? String(dados.valor_dinheiro) : '',
-        valor_pix: dados.valor_pix ? String(dados.valor_pix) : '',
         valor_conta_corrente: dados.valor_conta_corrente ? String(dados.valor_conta_corrente) : '',
         valor_salario: dados.valor_salario ? String(dados.valor_salario) : ''
       }
@@ -470,32 +496,67 @@ export function CartoesControleScreen() {
     const normalizado = valor.includes(',') ? valor.replace(/\./g, '').replace(',', '.') : valor
     return Number(normalizado) || 0
   }
-  const totalDisponivelSimulador = ['valor_dinheiro', 'valor_pix', 'valor_conta_corrente', 'valor_salario']
-    .reduce((total, chave) => total + valorNumericoEntrada(valoresEntradaSimulador[chave as Exclude<CampoValorSimulador, 'valor_cartoes'>]), 0)
+  const totalPixSimulador = somarLancamentosPix(lancamentosPix)
+  const idsPixSelecionados = new Set(pixSelecionados)
+  const lancamentosPixSelecionados = lancamentosPix.filter((item) => idsPixSelecionados.has(item.id))
+  const valorPixSelecionado = somarLancamentosPix(lancamentosPixSelecionados)
+  const todosPixSelecionados = lancamentosPix.length > 0 && lancamentosPixSelecionados.length === lancamentosPix.length
+  const algumPixSelecionado = lancamentosPixSelecionados.length > 0
+  const totalDisponivelSimulador = totalPixSimulador + (['valor_dinheiro', 'valor_conta_corrente', 'valor_salario'] as const)
+    .reduce((total, chave) => total + valorNumericoEntrada(valoresEntradaSimulador[chave]), 0)
   const valorNegativoSimulador = valorCartoesSimulador + valorNumericoEntrada(valoresEntradaSimulador.valor_contas)
   const valorPositivoSimulador = totalDisponivelSimulador
   const valorNecessarioSimulador = valorNegativoSimulador - valorPositivoSimulador
-  const valorTransferenciaSelecionado = fontesSelecionadasSimulador.reduce((total, chave) => {
+  const valorTransferenciaSelecionado = valorPixSelecionado + fontesSelecionadasSimulador.reduce((total, chave) => {
     if (chave === 'valor_cartoes') return total - valorCartoesSimulador
     const valor = valorNumericoEntrada(valoresEntradaSimulador[chave])
     return total + (chave === 'valor_contas' ? -valor : valor)
   }, 0)
+  const haSelecaoTransferencia = fontesSelecionadasSimulador.length > 0 || algumPixSelecionado
+  const quantidadeItensTransferencia = fontesSelecionadasSimulador.length + lancamentosPixSelecionados.length
+  const podeTransferir = haSelecaoTransferencia && valorTransferenciaSelecionado !== 0
   const camposSimulador = [
     { chave: 'valor_contas' as const, titulo: 'Valor Contas', icone: 'receipt-outline' as const, cor: '#EF4444', fundo: '#FEE2E2' },
     { chave: 'valor_dinheiro' as const, titulo: 'Valor Dinheiro', icone: 'cash-outline' as const, cor: '#16A34A', fundo: '#DCFCE7' },
-    { chave: 'valor_pix' as const, titulo: 'Valor PIX (Cair)', icone: 'flash-outline' as const, cor: '#D97706', fundo: '#FEF3C7' },
+    { chave: 'valor_pix' as const, titulo: 'Valor PIX', icone: 'flash-outline' as const, cor: '#D97706', fundo: '#FEF3C7' },
     { chave: 'valor_salario' as const, titulo: 'Valor Salário', icone: 'wallet-outline' as const, cor: '#9333EA', fundo: '#F3E8FF' },
     { chave: 'valor_conta_corrente' as const, titulo: 'Valor Conta Corrente', icone: 'business-outline' as const, cor: '#4F46E5', fundo: '#E0E7FF' }
   ]
 
-  const alternarFonteTransferencia = (chave: CampoValorSimulador) => {
+  const alternarFonteTransferencia = (chave: FonteTransferenciaSimulador) => {
     setFontesSelecionadasSimulador((atuais) => atuais.includes(chave)
       ? atuais.filter((item) => item !== chave)
       : [...atuais, chave])
   }
 
+  const alternarTodosPix = () => {
+    setPixSelecionados(todosPixSelecionados ? [] : lancamentosPix.map((item) => item.id))
+  }
+
+  const alternarLancamentoPix = (id: string) => {
+    setPixSelecionados((atuais) => atuais.includes(id) ? atuais.filter((item) => item !== id) : [...atuais, id])
+  }
+
+  const adicionarLancamentoPix = () => {
+    const valor = valorNumericoEntrada(novoPixValor)
+    if (!valor) return
+    setLancamentosPix((atuais) => [...atuais, { id: gerarUuidPoker(), descricao: novoPixDescricao.trim(), valor }])
+    setNovoPixDescricao('')
+    setNovoPixValor('')
+  }
+
+  const todosCartoesSelecionados = opcoesCartoesSimulador.length > 0 && cartoesSimuladorSelecionados.length === opcoesCartoesSimulador.length
+  const alternarTodosCartoesSimulador = () => {
+    setSimulador((atual) => ({ ...atual, cartoes_selecionados: todosCartoesSelecionados ? [] : opcoesCartoesSimulador.map((opcao) => opcao.chave) }))
+  }
+
+  const removerLancamentoPix = (id: string) => {
+    setLancamentosPix((atuais) => atuais.filter((item) => item.id !== id))
+    setPixSelecionados((atuais) => atuais.filter((item) => item !== id))
+  }
+
   const confirmarTransferenciaContaCorrente = () => {
-    if (fontesSelecionadasSimulador.length === 0 || valorTransferenciaSelecionado === 0) return
+    if (!haSelecaoTransferencia || valorTransferenciaSelecionado === 0) return
     const saldoAtual = valorNumericoEntrada(valoresEntradaSimulador.valor_conta_corrente)
     const novoSaldo = saldoAtual + valorTransferenciaSelecionado
     const atualizado = { ...valoresEntradaSimulador, valor_conta_corrente: String(novoSaldo).replace('.', ',') }
@@ -506,7 +567,10 @@ export function CartoesControleScreen() {
     if (fontesSelecionadasSimulador.includes('valor_cartoes')) {
       setSimulador((atual) => ({ ...atual, valor_cartoes: 0, cartoes_selecionados: [] }))
     }
+    // Só os lançamentos PIX marcados saem; os demais continuam no simulador.
+    if (algumPixSelecionado) setLancamentosPix((atuais) => atuais.filter((item) => !idsPixSelecionados.has(item.id)))
     setFontesSelecionadasSimulador([])
+    setPixSelecionados([])
   }
 
   const alternarCartaoSimulador = (chave: string) => {
@@ -523,13 +587,16 @@ export function CartoesControleScreen() {
     if (salvandoSimulador || resetandoSimulador) return
     const atualizado: DadosSimuladorCaixa = {
       ...simulador,
+      // Só grava cartões ainda disponíveis (não pagos), quando a lista já foi carregada.
+      cartoes_selecionados: opcoesCartoesSimulador.length > 0 ? cartoesSimuladorSelecionados.map((opcao) => opcao.chave) : simulador.cartoes_selecionados,
       valor_cartoes: valorCartoesSimulador,
       valor_contas: valorNumericoEntrada(valoresEntradaSimulador.valor_contas),
       valor_dinheiro: valorNumericoEntrada(valoresEntradaSimulador.valor_dinheiro),
-      valor_pix: valorNumericoEntrada(valoresEntradaSimulador.valor_pix),
+      valor_pix: totalPixSimulador,
       valor_conta_corrente: valorNumericoEntrada(valoresEntradaSimulador.valor_conta_corrente),
       valor_salario: valorNumericoEntrada(valoresEntradaSimulador.valor_salario),
-      valor_necessario: valorNecessarioSimulador
+      valor_necessario: valorNecessarioSimulador,
+      lancamentos_pix: lancamentosPix
     }
     setSalvandoSimulador(true)
     try {
@@ -538,7 +605,6 @@ export function CartoesControleScreen() {
       setValoresAnterioresSimulador({
         valor_contas: String(atualizado.valor_contas || ''),
         valor_dinheiro: String(atualizado.valor_dinheiro || ''),
-        valor_pix: String(atualizado.valor_pix || ''),
         valor_conta_corrente: String(atualizado.valor_conta_corrente || ''),
         valor_salario: String(atualizado.valor_salario || '')
       })
@@ -552,13 +618,24 @@ export function CartoesControleScreen() {
 
   const resetarDadosSimulador = async () => {
     if (salvandoSimulador || resetandoSimulador) return
+    const confirmado = await confirmar(
+      'Zerar simulador?',
+      'Todos os valores, lançamentos PIX e cartões selecionados serão apagados do simulador.',
+      'Zerar',
+      true
+    )
+    if (!confirmado) return
     setResetandoSimulador(true)
     try {
       await salvarSimuladorCaixa(SIMULADOR_INICIAL)
       setSimulador(SIMULADOR_INICIAL)
-      setValoresEntradaSimulador({ valor_contas: '', valor_dinheiro: '', valor_pix: '', valor_conta_corrente: '', valor_salario: '' })
-      setValoresAnterioresSimulador({ valor_contas: '', valor_dinheiro: '', valor_pix: '', valor_conta_corrente: '', valor_salario: '' })
+      setValoresEntradaSimulador(ENTRADAS_SIMULADOR_VAZIAS)
+      setValoresAnterioresSimulador(ENTRADAS_SIMULADOR_VAZIAS)
       setFontesSelecionadasSimulador([])
+      setLancamentosPix([])
+      setPixSelecionados([])
+      setNovoPixDescricao('')
+      setNovoPixValor('')
       notify('Simulador zerado', 'Todos os valores e cartões selecionados foram removidos do simulador.')
     } catch (erro: any) {
       notify('Erro ao zerar simulador', erro?.message || 'Não foi possível gravar os valores zerados no banco.')
@@ -633,7 +710,8 @@ export function CartoesControleScreen() {
   return (
     <View style={styles.container}>
       <ScrollView
-        contentContainerStyle={styles.scrollContent}
+        /* No celular a barra de abas flutua sobre o conteúdo (altura 62 + 8 de margem). */
+        contentContainerStyle={[styles.scrollContent, !desktop && { paddingBottom: 62 + 8 + insets.bottom + 24 }]}
         refreshControl={<RefreshControl refreshing={refreshing} onRefresh={() => { setRefreshing(true); carregar(mesAtual) }} />}
       >
         {/* Cabeçalho */}
@@ -711,22 +789,25 @@ export function CartoesControleScreen() {
         </View>
 
         </View>
-        {/* Linha divisória entre as faturas e o simulador (computador). */}
+        {/* Linha divisória entre as faturas e o simulador: vertical no computador, horizontal no celular. */}
         {desktop && <View style={styles.desktopDivisor} />}
+        {!desktop && <View style={styles.mobileDivisor} />}
         <View style={desktop ? styles.desktopColunaLateral : undefined}>
-        {desktop && <View style={[styles.sectionHeaderRow, styles.desktopTituloSimulador]}>
+        <View style={[styles.sectionHeaderRow, desktop && styles.desktopTituloSimulador]}>
           <View style={styles.sectionTitleBadge}>
             <Ionicons name="calculator-outline" size={16} color={colors.primary} />
             <Text style={styles.sectionTitle}>Simulador</Text>
           </View>
-        </View>}
-        <View style={[styles.simulatorCard, desktop && { marginTop: 0 }]}>
+        </View>
+        <View style={[styles.simulatorCard, { marginTop: 0 }]}>
           <View style={styles.simulatorHeader}>
             <Text style={styles.simulatorHeaderTitle}>Contas</Text>
             <Text style={styles.simulatorHeaderTitle}>Valor</Text>
           </View>
 
-          <View style={styles.simulatorRow}>
+          {/* Linha expansível: o painel aberto fica preso à linha, e a divisória vem depois dele. */}
+          <View style={[styles.simulatorExpandGroup, seletorCartoesAberto && styles.simulatorExpandGroupOpen]}>
+          <View style={[styles.simulatorRow, styles.simulatorRowNoDivider]}>
             <View style={styles.simulatorLabelGroup}>
               <TouchableOpacity
                 accessibilityRole="checkbox"
@@ -737,57 +818,168 @@ export function CartoesControleScreen() {
                 <Ionicons name={fontesSelecionadasSimulador.includes('valor_cartoes') ? 'checkbox' : 'square-outline'} size={18} color={fontesSelecionadasSimulador.includes('valor_cartoes') ? colors.primary : colors.muted} />
               </TouchableOpacity>
               <View style={[styles.simulatorIconCircle, { backgroundColor: '#E0F2FE' }]}><Ionicons name="card" size={16} color="#0284C7" /></View>
-              <Text style={styles.simulatorRowLabel}>Valor Cartões</Text>
+              <TouchableOpacity
+                accessibilityRole="button"
+                accessibilityLabel="Selecionar cartões dos três meses"
+                accessibilityState={{ expanded: seletorCartoesAberto }}
+                style={styles.simulatorExpandTrigger}
+                onPress={() => setSeletorCartoesAberto((aberto) => !aberto)}
+              >
+                <View style={styles.simulatorExpandLabelRow}>
+                  <Text style={styles.simulatorRowLabel}>Valor Cartões</Text>
+                  <Ionicons name={seletorCartoesAberto ? 'chevron-up' : 'chevron-down'} size={14} color={colors.muted} />
+                </View>
+                <Text numberOfLines={1} style={styles.simulatorExpandCount}>
+                  {cartoesSimuladorSelecionados.length > 0 ? `${cartoesSimuladorSelecionados.length} selecionado(s)` : 'toque para escolher'}
+                </Text>
+              </TouchableOpacity>
             </View>
             <Text style={styles.simulatorComputedValue}>{valorCartoesSimulador > 0 ? formatarMoedaSimulador(valorCartoesSimulador) : '-'}</Text>
           </View>
 
-          <TouchableOpacity
-            accessibilityRole="button"
-            accessibilityLabel="Selecionar cartões dos três meses"
-            accessibilityState={{ expanded: seletorCartoesAberto }}
-            style={styles.simulatorSelectRow}
-            onPress={() => setSeletorCartoesAberto((aberto) => !aberto)}
-          >
-            <Text style={styles.simulatorSelectHint}>
-              {cartoesSimuladorSelecionados.length > 0 ? `${cartoesSimuladorSelecionados.length} cartão(ões) selecionado(s)` : 'Selecionar cartões do mês anterior, atual ou seguinte'}
-            </Text>
-            <Ionicons name={seletorCartoesAberto ? 'chevron-up' : 'chevron-down'} size={17} color={colors.primary} />
-          </TouchableOpacity>
-
-          {seletorCartoesAberto && <View style={styles.simulatorOptionsPanel}>
-            {OPCOES_MESES_CONTROLE.map((opcaoMes) => {
-              const cartoesDoMes = opcoesCartoesSimulador.filter((opcao) => opcao.mes === opcaoMes.valor)
-              return <View key={opcaoMes.valor} style={styles.simulatorMonthGroup}>
-                <Text style={styles.simulatorMonthTitle}>{opcaoMes.titulo} · {opcaoMes.mes}</Text>
-                {cartoesDoMes.length === 0 ? <Text style={styles.simulatorNoCards}>Nenhum cartão neste mês.</Text> : <View style={styles.simulatorChips}>
-                  {cartoesDoMes.map((opcao) => {
-                    const selecionado = simulador.cartoes_selecionados.includes(opcao.chave)
-                    const tipo = opcao.item.tabela_tipo === 'vigente' ? 'Vigente' : 'Detalhado MA'
-                    return <TouchableOpacity
-                      key={opcao.chave}
-                      accessibilityRole="checkbox"
-                      accessibilityState={{ checked: selecionado }}
-                      onPress={() => alternarCartaoSimulador(opcao.chave)}
-                      style={[styles.simulatorCardOption, selecionado && styles.simulatorCardOptionSelected]}
-                    >
-                      <Ionicons name={selecionado ? 'checkbox' : 'square-outline'} size={16} color={selecionado ? colors.primary : colors.muted} />
-                      <View style={styles.simulatorCardOptionText}>
-                        <Text numberOfLines={1} style={[styles.simulatorCardOptionName, selecionado && styles.simulatorCardOptionNameSelected]}>{opcao.item.cartao_nome}</Text>
-                        <Text style={styles.simulatorCardOptionMeta}>{tipo} · {formatarMoedaSemCentavos(Number(opcao.item.valor) || 0)}</Text>
-                      </View>
-                    </TouchableOpacity>
-                  })}
-                </View>}
+          {seletorCartoesAberto && <View style={[styles.simulatorExpandPanel, styles.simulatorExpandPanelCards, !desktop && styles.simulatorExpandPanelMobile, { borderLeftColor: '#0284C7' }]}>
+            {opcoesCartoesSimulador.length === 0 ? <Text style={styles.simulatorNoCards}>Nenhuma fatura em aberto nos três meses.</Text> : <>
+              <View style={styles.simulatorCardListHeader}>
+                <Text style={styles.simulatorCardListCount}>{cartoesSimuladorSelecionados.length}/{opcoesCartoesSimulador.length} em aberto</Text>
+                <TouchableOpacity accessibilityRole="button" hitSlop={8} onPress={alternarTodosCartoesSimulador}>
+                  <Text style={styles.simulatorCardListAction}>{todosCartoesSelecionados ? 'Limpar' : 'Selecionar todos'}</Text>
+                </TouchableOpacity>
               </View>
-            })}
+              <ScrollView nestedScrollEnabled style={styles.simulatorCardListScroll} contentContainerStyle={styles.simulatorCardList}>
+                {(() => {
+                  const mesesComCartoes = OPCOES_MESES_CONTROLE.filter((opcaoMes) => opcoesCartoesSimulador.some((opcao) => opcao.mes === opcaoMes.valor))
+                  const variosMeses = mesesComCartoes.length > 1
+                  return mesesComCartoes.map((opcaoMes) => <View key={opcaoMes.valor}>
+                    {variosMeses && <Text style={styles.simulatorCardListMonth}>{opcaoMes.titulo} · {opcaoMes.mes}</Text>}
+                    {opcoesCartoesSimulador.filter((opcao) => opcao.mes === opcaoMes.valor).map((opcao) => {
+                      const selecionado = chavesCartoesSelecionados.has(opcao.chave)
+                      const tipo = opcao.item.tabela_tipo === 'vigente' ? 'Vigente' : 'Detalhado MA'
+                      return <TouchableOpacity
+                        key={opcao.chave}
+                        accessibilityRole="checkbox"
+                        accessibilityLabel={`${opcao.item.cartao_nome}, ${tipo}, ${opcaoMes.mes}, ${formatarMoedaSimulador(Number(opcao.item.valor) || 0)}`}
+                        accessibilityState={{ checked: selecionado }}
+                        onPress={() => alternarCartaoSimulador(opcao.chave)}
+                        style={[styles.simulatorCardRow, selecionado && styles.simulatorCardRowSelected]}
+                      >
+                        <Ionicons name={selecionado ? 'checkbox' : 'square-outline'} size={15} color={selecionado ? colors.primary : colors.muted} />
+                        <Text numberOfLines={1} style={[styles.simulatorCardRowName, selecionado && styles.simulatorCardOptionNameSelected]}>{opcao.item.cartao_nome}</Text>
+                        <Text style={styles.simulatorCardRowTag}>{abreviarMesControle(opcaoMes.valor)}</Text>
+                        <Text style={styles.simulatorCardRowValue}>{formatarMoedaSimulador(Number(opcao.item.valor) || 0)}</Text>
+                      </TouchableOpacity>
+                    })}
+                  </View>)
+                })()}
+              </ScrollView>
+            </>}
           </View>}
+          </View>
 
-          {camposSimulador.map((campo) => (
+          {camposSimulador.map((campo) => campo.chave === 'valor_pix' ? (
+            <View key={campo.chave} style={[styles.simulatorExpandGroup, listaPixAberta && styles.simulatorExpandGroupOpen]}>
+              <View style={[styles.simulatorRow, styles.simulatorRowNoDivider]}>
+                <View style={styles.simulatorLabelGroup}>
+                  <TouchableOpacity
+                    accessibilityRole="checkbox"
+                    accessibilityLabel={`Selecionar todos os lançamentos de ${campo.titulo} para atualizar conta corrente`}
+                    accessibilityState={{ checked: todosPixSelecionados ? true : algumPixSelecionado ? 'mixed' : false, disabled: lancamentosPix.length === 0 }}
+                    disabled={lancamentosPix.length === 0}
+                    onPress={alternarTodosPix}
+                  >
+                    <Ionicons
+                      name={todosPixSelecionados ? 'checkbox' : algumPixSelecionado ? 'remove-circle-outline' : 'square-outline'}
+                      size={18}
+                      color={algumPixSelecionado ? colors.primary : lancamentosPix.length === 0 ? '#D5DAE1' : colors.muted}
+                    />
+                  </TouchableOpacity>
+                  <View style={[styles.simulatorIconCircle, { backgroundColor: campo.fundo }]}><Ionicons name={campo.icone} size={16} color={campo.cor} /></View>
+                  <TouchableOpacity
+                    accessibilityRole="button"
+                    accessibilityLabel="Mostrar lançamentos PIX"
+                    accessibilityState={{ expanded: listaPixAberta }}
+                    style={styles.simulatorExpandTrigger}
+                    onPress={() => setListaPixAberta((aberta) => !aberta)}
+                  >
+                    <View style={styles.simulatorExpandLabelRow}>
+                      <Text style={styles.simulatorRowLabel}>{campo.titulo}</Text>
+                      <Ionicons name={listaPixAberta ? 'chevron-up' : 'chevron-down'} size={14} color={colors.muted} />
+                    </View>
+                    <Text numberOfLines={1} style={styles.simulatorExpandCount}>
+                      {lancamentosPix.length > 0 ? `${lancamentosPix.length} lançamento(s)` : 'toque para adicionar'}
+                    </Text>
+                  </TouchableOpacity>
+                </View>
+                <View style={styles.simulatorInputCurrencyWrap} accessibilityLabel={`${campo.titulo}: ${formatarMoedaSimulador(totalPixSimulador)}`}>
+                  <Text style={styles.simulatorInputCurrency}>R$</Text>
+                  <Text numberOfLines={1} style={[styles.simulatorValueInput, styles.simulatorPixTotal]}>{formatarMoedaSimulador(totalPixSimulador).replace('R$', '').trim()}</Text>
+                  <View style={styles.simulatorEraseButton} />
+                </View>
+              </View>
+              {listaPixAberta && <View style={[styles.simulatorExpandPanel, styles.simulatorExpandPanelPix, !desktop && styles.simulatorExpandPanelMobile, { borderLeftColor: '#D97706' }]}>
+                {lancamentosPix.map((lancamento) => {
+                  const marcado = idsPixSelecionados.has(lancamento.id)
+                  return (
+                    <View key={lancamento.id} style={styles.simulatorPixItem}>
+                      <TouchableOpacity
+                        accessibilityRole="checkbox"
+                        accessibilityLabel={`Selecionar PIX ${lancamento.descricao || 'sem descrição'} para atualizar conta corrente`}
+                        accessibilityState={{ checked: marcado }}
+                        style={styles.simulatorPixItemMain}
+                        onPress={() => alternarLancamentoPix(lancamento.id)}
+                      >
+                        <Ionicons name={marcado ? 'checkbox' : 'square-outline'} size={16} color={marcado ? colors.primary : colors.muted} />
+                        <Text numberOfLines={1} style={[styles.simulatorPixItemDesc, !lancamento.descricao && styles.simulatorPixItemDescVazia]}>{lancamento.descricao || 'Sem descrição'}</Text>
+                        <Text style={styles.simulatorPixItemValue}>{formatarMoedaSimulador(lancamento.valor)}</Text>
+                      </TouchableOpacity>
+                      <TouchableOpacity
+                        accessibilityRole="button"
+                        accessibilityLabel={`Remover PIX ${lancamento.descricao || 'sem descrição'}`}
+                        hitSlop={{ top: 2, bottom: 2, left: 2, right: 2 }}
+                        style={styles.simulatorPixTrashButton}
+                        onPress={() => removerLancamentoPix(lancamento.id)}
+                      >
+                        <Ionicons name="trash-outline" size={16} color="#DC2626" />
+                      </TouchableOpacity>
+                    </View>
+                  )
+                })}
+                <View style={styles.simulatorPixAddRow}>
+                  <TextInput
+                    accessibilityLabel="Descrição do novo PIX"
+                    style={[styles.simulatorPixAddInput, styles.simulatorPixAddDesc]}
+                    placeholder="Descrição"
+                    placeholderTextColor="#B8C0CC"
+                    value={novoPixDescricao}
+                    onChangeText={setNovoPixDescricao}
+                    returnKeyType="next"
+                  />
+                  <TextInput
+                    accessibilityLabel="Valor do novo PIX"
+                    style={[styles.simulatorPixAddInput, styles.simulatorPixAddValor]}
+                    keyboardType="decimal-pad"
+                    placeholder="0,00"
+                    placeholderTextColor="#B8C0CC"
+                    value={novoPixValor}
+                    onChangeText={setNovoPixValor}
+                    onSubmitEditing={adicionarLancamentoPix}
+                  />
+                  <TouchableOpacity
+                    accessibilityRole="button"
+                    accessibilityLabel="Adicionar PIX"
+                    disabled={!valorNumericoEntrada(novoPixValor)}
+                    style={[styles.simulatorEraseButton, !valorNumericoEntrada(novoPixValor) && styles.simulatorEraseButtonDisabled]}
+                    onPress={adicionarLancamentoPix}
+                  >
+                    <Ionicons name="add-circle" size={24} color={valorNumericoEntrada(novoPixValor) ? colors.primary : '#D5DAE1'} />
+                  </TouchableOpacity>
+                </View>
+              </View>}
+            </View>
+          ) : (
             <View key={campo.chave}>
               <View style={styles.simulatorRow}>
                 <View style={styles.simulatorLabelGroup}>
-                  {['valor_contas', 'valor_dinheiro', 'valor_pix', 'valor_salario'].includes(campo.chave) && (
+                  {campo.chave !== 'valor_conta_corrente' && (
                     <TouchableOpacity
                       accessibilityRole="checkbox"
                       accessibilityLabel={`Selecionar ${campo.titulo} para atualizar conta corrente`}
@@ -833,20 +1025,33 @@ export function CartoesControleScreen() {
             </View>
           ))}
 
-          {fontesSelecionadasSimulador.length > 0 && (
+          {/* Rodapé de transferência: resume o que está marcado acima e aplica na Conta Corrente. */}
+          <View style={styles.simulatorTransferFooter}>
+            <View style={styles.simulatorTransferSummary}>
+              <Text style={styles.simulatorTransferTitle}>Transferir para Conta Corrente</Text>
+              {haSelecaoTransferencia ? (
+                <Text style={styles.simulatorTransferMeta}>
+                  <Text style={{ color: valorTransferenciaSelecionado > 0 ? colors.income : valorTransferenciaSelecionado < 0 ? colors.expense : colors.muted, fontWeight: '800' }}>
+                    {valorTransferenciaSelecionado > 0 ? '+ ' : valorTransferenciaSelecionado < 0 ? '− ' : ''}{formatarMoedaSimulador(Math.abs(valorTransferenciaSelecionado))}
+                  </Text>
+                  {` · ${quantidadeItensTransferencia} ${quantidadeItensTransferencia === 1 ? 'item' : 'itens'}`}
+                </Text>
+              ) : (
+                <Text style={styles.simulatorTransferMeta}>Marque os itens acima</Text>
+              )}
+            </View>
             <TouchableOpacity
               accessibilityRole="button"
               accessibilityLabel={`Transferir ${formatarMoedaSimulador(Math.abs(valorTransferenciaSelecionado))} para conta corrente`}
-              disabled={valorTransferenciaSelecionado === 0}
-              style={[styles.simulatorTransferButton, valorTransferenciaSelecionado === 0 && styles.simulatorTransferButtonDisabled]}
+              accessibilityState={{ disabled: !podeTransferir }}
+              disabled={!podeTransferir}
+              style={[styles.simulatorTransferButton, styles.simulatorTransferButtonFooter, !podeTransferir && styles.simulatorTransferButtonDisabled]}
               onPress={confirmarTransferenciaContaCorrente}
             >
               <Ionicons name="swap-horizontal-outline" size={17} color="#FFFFFF" />
-              <Text style={styles.simulatorTransferButtonText}>
-                Transferir {valorTransferenciaSelecionado > 0 ? '+' : valorTransferenciaSelecionado < 0 ? '−' : ''}{formatarMoedaSimulador(Math.abs(valorTransferenciaSelecionado))} para conta corrente
-              </Text>
+              <Text style={styles.simulatorTransferButtonText}>Transferir</Text>
             </TouchableOpacity>
-          )}
+          </View>
 
           <View style={styles.simulatorNecessaryRow}>
             <View style={styles.simulatorLabelGroup}>
@@ -873,7 +1078,7 @@ export function CartoesControleScreen() {
               style={[styles.simulatorResetButton, (salvandoSimulador || resetandoSimulador) && styles.simulatorActionDisabled]}
               onPress={() => void resetarDadosSimulador()}
             >
-              <Ionicons name="refresh-outline" size={17} color={colors.primary} />
+              <Ionicons name="trash-outline" size={17} color="#DC2626" />
               <Text style={styles.simulatorResetButtonText}>{resetandoSimulador ? 'Zerando…' : 'Zerar simulador'}</Text>
             </TouchableOpacity>
           </View>
@@ -1020,6 +1225,7 @@ const styles = StyleSheet.create({
   desktopBlocoMes: { marginBottom: 28 },
   desktopDivisor: { width: 1, backgroundColor: '#1F2937', marginHorizontal: 28, marginTop: 52, marginBottom: 12 },
   desktopTituloSimulador: { minHeight: 42 },
+  mobileDivisor: { height: 1, backgroundColor: '#1F2937', marginTop: 24, marginBottom: 16 },
   desktopColunaPrincipal: { flex: 1.4, minWidth: 0 },
   desktopColunaLateral: { flex: 1, minWidth: 0 },
   scrollContent: {
@@ -1418,82 +1624,131 @@ const styles = StyleSheet.create({
     fontWeight: '800',
     textAlign: 'right'
   },
-  simulatorSelectRow: {
-    minHeight: 40,
+  // Linhas expansíveis (Cartões e PIX): a divisória fica no grupo, depois do painel aberto.
+  simulatorExpandGroup: {
+    borderBottomWidth: 1,
+    borderBottomColor: colors.border
+  },
+  simulatorExpandGroupOpen: {
+    paddingBottom: 10
+  },
+  simulatorRowNoDivider: {
+    borderBottomWidth: 0
+  },
+  simulatorExpandTrigger: {
+    flexShrink: 1,
+    minWidth: 0,
+    gap: 1,
+    paddingVertical: 2
+  },
+  simulatorExpandLabelRow: {
     flexDirection: 'row',
     alignItems: 'center',
-    justifyContent: 'space-between',
-    gap: 8,
-    paddingHorizontal: 16,
-    paddingVertical: 8,
-    backgroundColor: colors.surfaceHover,
-    borderBottomWidth: 1,
-    borderBottomColor: colors.border
+    gap: 4
   },
-  simulatorSelectHint: {
-    flex: 1,
-    color: colors.textSecondary,
-    fontSize: 11,
-    fontWeight: '600'
+  simulatorExpandCount: {
+    color: colors.muted,
+    fontSize: 11
   },
-  simulatorOptionsPanel: {
-    backgroundColor: '#F8FAFC',
-    paddingHorizontal: 12,
-    paddingVertical: 10,
-    gap: 12,
-    borderBottomWidth: 1,
-    borderBottomColor: colors.border
+  simulatorExpandPanel: {
+    // Alinhado ao rótulo: padding da linha (12) + checkbox (18) + gap (9) + ícone (30) + gap (9).
+    marginLeft: 78,
+    marginRight: 12,
+    marginTop: 4,
+    padding: 10,
+    backgroundColor: '#F8FAF7',
+    borderRadius: 10,
+    borderTopLeftRadius: 3,
+    borderLeftWidth: 2
   },
-  simulatorMonthGroup: {
-    gap: 7
+  simulatorExpandPanelMobile: {
+    // No celular o recuo total deixaria o painel estreito demais; alinha ao ícone.
+    marginLeft: 39
   },
-  simulatorMonthTitle: {
-    color: colors.text,
-    fontSize: 11,
-    fontWeight: '800'
+  simulatorExpandPanelCards: {
+    gap: 12
+  },
+  simulatorExpandPanelPix: {
+    gap: 2
   },
   simulatorNoCards: {
     color: colors.muted,
     fontSize: 11
   },
-  simulatorChips: {
-    flexDirection: 'row',
-    flexWrap: 'wrap',
-    gap: 7
-  },
-  simulatorCardOption: {
-    maxWidth: '100%',
-    minWidth: '47%',
+  // Lista compacta de cartões do simulador (uma linha por fatura em aberto).
+  simulatorCardListHeader: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 6,
-    paddingHorizontal: 9,
-    paddingVertical: 7,
-    borderRadius: 9,
-    borderWidth: 1,
-    borderColor: colors.border,
-    backgroundColor: colors.surface
+    justifyContent: 'space-between',
+    gap: 8,
+    marginBottom: 4
   },
-  simulatorCardOptionSelected: {
-    borderColor: colors.primary,
-    backgroundColor: colors.primaryLight
+  simulatorCardListCount: {
+    color: colors.muted,
+    fontSize: 11
   },
-  simulatorCardOptionText: {
-    flex: 1,
-    minWidth: 0
-  },
-  simulatorCardOptionName: {
-    color: colors.text,
+  simulatorCardListAction: {
+    color: colors.primary,
     fontSize: 11,
     fontWeight: '700'
+  },
+  simulatorCardListScroll: {
+    maxHeight: 240
+  },
+  simulatorCardList: {
+    gap: 1
+  },
+  simulatorCardListMonth: {
+    color: colors.muted,
+    fontSize: 10,
+    fontWeight: '700',
+    textTransform: 'uppercase',
+    marginTop: 6,
+    marginBottom: 2
+  },
+  simulatorCardRow: {
+    minHeight: 36,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 7,
+    paddingHorizontal: 6,
+    borderRadius: 7
+  },
+  simulatorCardRowSelected: {
+    backgroundColor: colors.primaryLight
+  },
+  simulatorCardRowName: {
+    flex: 1,
+    minWidth: 0,
+    color: colors.text,
+    fontSize: 12,
+    fontWeight: '600'
+  },
+  simulatorCardRowTag: {
+    color: colors.muted,
+    fontSize: 10,
+    fontWeight: '600',
+    paddingHorizontal: 6,
+    paddingVertical: 1,
+    borderRadius: 999,
+    backgroundColor: '#EEF1EC'
+  },
+  simulatorCardRowValue: {
+    minWidth: 78,
+    color: colors.text,
+    fontSize: 12,
+    fontWeight: '700',
+    textAlign: 'right',
+    fontVariant: ['tabular-nums']
   },
   simulatorCardOptionNameSelected: {
     color: colors.primary
   },
-  simulatorCardOptionMeta: {
-    color: colors.muted,
-    fontSize: 9,
-    marginTop: 1
+  simulatorPixTrashButton: {
+    width: 32,
+    height: 32,
+    alignItems: 'center',
+    justifyContent: 'center'
   },
   simulatorValueInput: {
     flex: 1,
@@ -1538,6 +1793,65 @@ const styles = StyleSheet.create({
   simulatorEraseButtonDisabled: {
     opacity: 0.65
   },
+  simulatorPixTotal: {
+    paddingVertical: 9
+  },
+  simulatorPixItem: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 4,
+    minHeight: 34
+  },
+  simulatorPixItemMain: {
+    flex: 1,
+    minWidth: 0,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+    paddingVertical: 4
+  },
+  simulatorPixItemDesc: {
+    flex: 1,
+    minWidth: 0,
+    color: colors.text,
+    fontSize: 12,
+    fontWeight: '600'
+  },
+  simulatorPixItemDescVazia: {
+    color: colors.muted,
+    fontStyle: 'italic'
+  },
+  simulatorPixItemValue: {
+    color: colors.text,
+    fontSize: 12,
+    fontWeight: '700'
+  },
+  simulatorPixAddRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+    paddingTop: 4
+  },
+  simulatorPixAddInput: {
+    minHeight: 34,
+    borderWidth: 1,
+    borderColor: colors.border,
+    borderRadius: 8,
+    paddingHorizontal: 8,
+    paddingVertical: 5,
+    color: colors.text,
+    fontSize: 12,
+    backgroundColor: colors.surface
+  },
+  simulatorPixAddDesc: {
+    flex: 1,
+    minWidth: 0
+  },
+  simulatorPixAddValor: {
+    width: 92,
+    textAlign: 'right',
+    fontWeight: '700'
+  },
   simulatorTransferButton: {
     minHeight: 42,
     flexDirection: 'row',
@@ -1552,6 +1866,38 @@ const styles = StyleSheet.create({
   },
   simulatorTransferButtonDisabled: {
     opacity: 0.5
+  },
+  // Rodapé de transferência: lado a lado quando cabe; no celular estreito empilha e o botão ocupa a largura toda.
+  simulatorTransferFooter: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    alignItems: 'center',
+    gap: 10,
+    paddingHorizontal: 12,
+    paddingVertical: 12,
+    borderBottomWidth: 1,
+    borderBottomColor: colors.border
+  },
+  simulatorTransferSummary: {
+    flexGrow: 1,
+    flexBasis: 180,
+    minWidth: 0,
+    gap: 2
+  },
+  simulatorTransferTitle: {
+    color: colors.text,
+    fontSize: 13,
+    fontWeight: '700'
+  },
+  simulatorTransferMeta: {
+    color: colors.muted,
+    fontSize: 12
+  },
+  simulatorTransferButtonFooter: {
+    flexGrow: 1,
+    flexBasis: 140,
+    marginHorizontal: 0,
+    marginTop: 0
   },
   simulatorTransferButtonText: {
     color: '#FFFFFF',
@@ -1652,8 +1998,8 @@ const styles = StyleSheet.create({
     paddingHorizontal: 6,
     borderRadius: 10,
     borderWidth: 1,
-    borderColor: '#BAE6FD',
-    backgroundColor: '#E0F2FE'
+    borderColor: '#FCA5A5',
+    backgroundColor: colors.surface
   },
   simulatorActionDisabled: {
     opacity: 0.6
@@ -1664,7 +2010,7 @@ const styles = StyleSheet.create({
     fontWeight: '800'
   },
   simulatorResetButtonText: {
-    color: '#0369A1',
+    color: '#DC2626',
     fontSize: 13,
     fontWeight: '800'
   },

@@ -1,5 +1,5 @@
 import { useCallback, useState } from 'react'
-import { Image, Modal, ScrollView, Share, StyleSheet, Switch, Text, TextInput, TouchableOpacity, View } from 'react-native'
+import { Image, Modal, ScrollView, Share, StyleSheet, Text, TextInput, TouchableOpacity, View } from 'react-native'
 import * as DocumentPicker from 'expo-document-picker'
 import { useFocusEffect, useNavigation } from '@react-navigation/native'
 import { Ionicons, MaterialCommunityIcons } from '@expo/vector-icons'
@@ -8,6 +8,7 @@ import { databaseProvider } from '../services/databaseProvider'
 import { useAuth } from '../services/AuthProvider'
 import { colors } from '../theme'
 import { Button } from '../components/Button'
+import { Toggle } from '../components/Toggle'
 import { notify } from '../utils/notify'
 import { APP_INFO } from '../constants/version'
 import { useModuleAccess } from '../services/ModuleAccessProvider'
@@ -21,6 +22,13 @@ type ConviteRecebido = { convite_id: string; agenda_id: string; agenda_nome: str
 type ConviteEnviado = { id: string; email: string; status: string; criado_em: string }
 const CORES = ['#173F35', '#8DBB9A', '#C7E66B', '#EF4444', '#F59E0B', '#8B5CF6', '#EC4899', '#64748B']
 type CategoriaConfiguracao = 'home' | 'agenda' | 'poker' | 'financeiro' | 'admin'
+type IconeModulo = { lib: 'ion'; nome: keyof typeof Ionicons.glyphMap } | { lib: 'mci'; nome: keyof typeof MaterialCommunityIcons.glyphMap }
+const MODULOS_ACESSO: { modulo: ModuleKey; titulo: string; descricao: string; icone: IconeModulo }[] = [
+  { modulo: 'todo', titulo: 'Todo List', descricao: 'Lista de tarefas', icone: { lib: 'ion', nome: 'checkbox-outline' } },
+  { modulo: 'agenda', titulo: 'Agenda', descricao: 'Calendário compartilhado', icone: { lib: 'ion', nome: 'calendar-outline' } },
+  { modulo: 'poker', titulo: 'Poker', descricao: 'Sessões, locais e calculadora', icone: { lib: 'mci', nome: 'cards-spade-outline' } },
+  { modulo: 'financeiro', titulo: 'Financeiro', descricao: 'Cartões, transações e planejamento', icone: { lib: 'ion', nome: 'wallet-outline' } }
+]
 
 export function ConfiguracoesScreen() {
   const navigation = useNavigation<any>()
@@ -361,7 +369,39 @@ export function ConfiguracoesScreen() {
 
       {categoria === 'admin' && <>
         <View style={styles.card}><View style={styles.heading}><View style={styles.icon}><Ionicons name="apps-outline" size={20} color={colors.primary} /></View><View style={styles.headingText}><Text style={styles.sectionTitle}>Acesso às telas</Text><Text style={styles.itemSub}>As abas ficam no menu; desative para bloquear o acesso.</Text></View></View>
-          {([['todo', 'Todo List', 'Lista de tarefas'], ['agenda', 'Agenda', 'Calendário compartilhado'], ['financeiro', 'Financeiro', 'Resumo, cartões e Poker']] as [ModuleKey, string, string][]).map(([modulo, titulo, descricao]) => <View key={modulo} style={styles.accessRow}><View style={styles.accessInfo}><Text style={styles.accessTitle}>{titulo}</Text><Text style={styles.itemSub}>{descricao}</Text></View><Switch accessibilityLabel={`Acesso a ${titulo}`} disabled={!acessoCarregado} value={acesso[modulo]} onValueChange={(ativo) => void definirAcesso(modulo, ativo)} trackColor={{ false: '#CBD5E1', true: colors.primary }} thumbColor="#fff" /></View>)}
+          <View style={styles.accessGroup}>
+            {MODULOS_ACESSO.map(({ modulo, titulo, descricao, icone }, indice) => {
+              const ativo = acesso[modulo]
+              const corIcone = ativo ? colors.primary : '#94A3B8'
+              return (
+                <TouchableOpacity
+                  key={modulo}
+                  activeOpacity={0.7}
+                  accessibilityRole="switch"
+                  accessibilityLabel={`Acesso a ${titulo}`}
+                  accessibilityState={{ checked: ativo, disabled: !acessoCarregado }}
+                  disabled={!acessoCarregado}
+                  onPress={() => void definirAcesso(modulo, !ativo)}
+                  style={[styles.accessItem, indice > 0 && styles.accessDivider]}
+                >
+                  <View style={[styles.accessChip, !ativo && styles.accessChipOff]}>
+                    {icone.lib === 'mci'
+                      ? <MaterialCommunityIcons name={icone.nome} size={20} color={corIcone} />
+                      : <Ionicons name={icone.nome} size={20} color={corIcone} />}
+                  </View>
+                  <View style={styles.accessBody}>
+                    <View style={styles.accessTitleRow}>
+                      <Text style={styles.accessItemTitle}>{titulo}</Text>
+                      <View style={[styles.accessPill, !ativo && styles.accessPillOff]}><Text style={[styles.accessPillText, !ativo && styles.accessPillTextOff]}>{ativo ? 'Ativa' : 'Desativada'}</Text></View>
+                    </View>
+                    <Text style={styles.accessDesc}>{descricao}</Text>
+                  </View>
+                  <Toggle accessibilityLabel={`Acesso a ${titulo}`} disabled={!acessoCarregado} value={ativo} onValueChange={(valor) => void definirAcesso(modulo, valor)} />
+                </TouchableOpacity>
+              )
+            })}
+          </View>
+          <View style={styles.accessHint}><Ionicons name="information-circle-outline" size={14} color={colors.muted} /><Text style={styles.accessHintText}>Configurações fica sempre disponível.</Text></View>
         </View>
         <View style={styles.card}><View style={styles.heading}><View style={styles.icon}><Ionicons name="sync-outline" size={20} color={colors.primary} /></View><View style={styles.headingText}><Text style={styles.sectionTitle}>Sincronizar dados</Text><Text style={styles.itemSub}>Banco ativo: {databaseProvider === 'nhost' ? 'Nhost' : 'Supabase'}. Verifica o perfil e categorias, limpa caches locais e recarrega o app.</Text></View></View><Button title={atualizandoDados ? 'Verificando…' : 'Atualizar dados do banco'} onPress={() => void atualizarDadosDoBanco()} loading={atualizandoDados} /></View>
       </>}
@@ -375,7 +415,7 @@ export function ConfiguracoesScreen() {
           <TextInput value={localEditando?.nome || ''} onChangeText={(nome) => setLocalEditando((atual) => atual ? { ...atual, nome } : atual)} placeholder="Nome do local" placeholderTextColor={colors.muted} style={styles.input} />
           <Text style={styles.editLabel}>Cor da barra · HEX</Text>
           <View style={styles.colorEditRow}><View style={[styles.venueColorSwatch, { backgroundColor: /^#[0-9A-Fa-f]{6}$/.test(localEditando?.cor || '') ? localEditando!.cor : '#CBD5E1' }]} /><TextInput autoCapitalize="characters" value={localEditando?.cor || ''} onChangeText={(corHex) => setLocalEditando((atual) => atual ? { ...atual, cor: corHex } : atual)} placeholder="#77158D" placeholderTextColor={colors.muted} style={[styles.input, { flex: 1 }]} /></View>
-          <View style={styles.venueTaxRow}><View style={{ flex: 1 }}><Text style={styles.editLabel}>Aplicar taxa automaticamente</Text><Text style={styles.itemSub}>{localEditando?.aplica_taxa === false ? 'Novos lançamentos começam sem taxa.' : 'Novos lançamentos começam com taxa ativa.'}</Text></View><Switch value={localEditando?.aplica_taxa ?? true} onValueChange={(aplica_taxa) => setLocalEditando((atual) => atual ? { ...atual, aplica_taxa } : atual)} trackColor={{ false: '#CBD5E1', true: colors.primary }} thumbColor="#fff" /></View>
+          <View style={styles.venueTaxRow}><View style={{ flex: 1 }}><Text style={styles.editLabel}>Aplicar taxa automaticamente</Text><Text style={styles.itemSub}>{localEditando?.aplica_taxa === false ? 'Novos lançamentos começam sem taxa.' : 'Novos lançamentos começam com taxa ativa.'}</Text></View><Toggle accessibilityLabel="Aplicar taxa por padrão" value={localEditando?.aplica_taxa ?? true} onValueChange={(aplica_taxa) => setLocalEditando((atual) => atual ? { ...atual, aplica_taxa } : atual)} /></View>
           <Text style={styles.editLabel}>Foto do local</Text>
           <TouchableOpacity accessibilityRole="button" style={styles.photoPickButton} onPress={() => void selecionarFotoLocal()}>
             {fotoLocalSelecionada ? <Image source={{ uri: fotoLocalSelecionada.uri }} style={styles.photoPreview} resizeMode="cover" /> : localEditando?.fotoUrl ? <Image source={{ uri: localEditando.fotoUrl }} style={styles.photoPreview} resizeMode="cover" /> : <Ionicons name="image-outline" size={23} color={colors.primary} />}
@@ -394,7 +434,21 @@ const styles = StyleSheet.create({
   categoryTabs: { flexDirection: 'row', gap: 7, paddingVertical: 4 }, categoryTab: { minHeight: 40, paddingHorizontal: 13, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 5, backgroundColor: colors.surface, borderWidth: 1, borderColor: colors.border, borderRadius: 11 }, categoryTabActive: { backgroundColor: colors.primary, borderColor: colors.primary }, categoryTabText: { fontSize: 11, color: colors.muted, fontWeight: '700' }, categoryTabTextActive: { color: '#fff' },
   financeLink: { minHeight: 76, flexDirection: 'row', alignItems: 'center', gap: 12, padding: 14, backgroundColor: colors.surface, borderWidth: 1, borderColor: colors.border, borderRadius: 14 }, financeIcon: { width: 42, height: 42, borderRadius: 12, alignItems: 'center', justifyContent: 'center', backgroundColor: colors.primaryLight },
   card: { backgroundColor: colors.surface, borderRadius: 16, borderWidth: 1, borderColor: colors.border, padding: 16, gap: 13 }, heading: { flexDirection: 'row', alignItems: 'center', gap: 11 }, icon: { width: 40, height: 40, borderRadius: 12, alignItems: 'center', justifyContent: 'center', backgroundColor: colors.primaryLight }, headingText: { flex: 1, gap: 3 }, sectionTitle: { fontSize: 15, fontWeight: '700', color: colors.text }, itemSub: { fontSize: 12, color: colors.muted },
-  accessRow: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 12, minHeight: 58, paddingVertical: 7, borderTopWidth: 1, borderTopColor: colors.border }, accessInfo: { flex: 1, gap: 3 }, accessTitle: { fontSize: 13, fontWeight: '700', color: colors.text },
+  accessGroup: { borderRadius: 14, borderWidth: 1, borderColor: colors.border, overflow: 'hidden', backgroundColor: colors.surface },
+  accessItem: { flexDirection: 'row', alignItems: 'center', gap: 12, paddingHorizontal: 14, paddingVertical: 12, minHeight: 64 },
+  accessDivider: { borderTopWidth: 1, borderTopColor: colors.border },
+  accessChip: { width: 38, height: 38, borderRadius: 11, alignItems: 'center', justifyContent: 'center', backgroundColor: colors.primaryLight },
+  accessChipOff: { backgroundColor: '#F1F5F9' },
+  accessBody: { flex: 1, gap: 2 },
+  accessTitleRow: { flexDirection: 'row', alignItems: 'center', gap: 8, flexWrap: 'wrap' },
+  accessItemTitle: { fontSize: 14, fontWeight: '700', color: colors.text },
+  accessPill: { backgroundColor: colors.primaryLight, paddingHorizontal: 7, paddingVertical: 2, borderRadius: 999 },
+  accessPillOff: { backgroundColor: '#F1F5F9' },
+  accessPillText: { fontSize: 10, fontWeight: '700', color: colors.primary },
+  accessPillTextOff: { color: '#64748B' },
+  accessDesc: { fontSize: 12, color: colors.muted },
+  accessHint: { flexDirection: 'row', alignItems: 'center', gap: 6 },
+  accessHintText: { fontSize: 11.5, color: colors.muted },
   timeLabel: { fontSize: 12, color: colors.textSecondary, fontWeight: '600', marginTop: 3 }, hourOptions: { flexDirection: 'row', gap: 7 }, hourOption: { minWidth: 38, paddingVertical: 8, alignItems: 'center', borderRadius: 9, borderWidth: 1, borderColor: colors.border, backgroundColor: colors.surface }, hourOptionActive: { borderColor: colors.primary, backgroundColor: colors.primaryLight }, hourOptionText: { color: colors.muted, fontSize: 12, fontWeight: '600' }, hourOptionTextActive: { color: colors.primary, fontWeight: '700' }, input: { minHeight: 46, borderWidth: 1, borderColor: colors.border, borderRadius: 10, paddingHorizontal: 13, color: colors.text, backgroundColor: colors.surface, fontSize: 14 }, hint: { fontSize: 11, lineHeight: 16, color: colors.muted }, sentList: { borderTopWidth: 1, borderTopColor: colors.border, paddingTop: 10, gap: 9 }, listTitle: { fontSize: 12, fontWeight: '700', color: colors.text }, sentRow: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' }, status: { fontSize: 10, fontWeight: '700', color: colors.warning }, accepted: { color: colors.income }, colors: { flexDirection: 'row', flexWrap: 'wrap', gap: 12, paddingTop: 4 }, colorOption: { width: 31, height: 31, borderRadius: 16, alignItems: 'center', justifyContent: 'center' }, colorSelected: { borderWidth: 3, borderColor: colors.text, transform: [{ scale: 1.08 }] }, invite: { flexDirection: 'row', alignItems: 'center', paddingVertical: 7, borderTopWidth: 1, borderTopColor: colors.border }, inviteInfo: { flex: 1, gap: 3 }, itemTitle: { fontSize: 13, color: colors.text, fontWeight: '700' }, accept: { backgroundColor: colors.primary, paddingHorizontal: 13, paddingVertical: 8, borderRadius: 9 }, acceptText: { color: '#fff', fontSize: 12, fontWeight: '700' }, signOut: { flexDirection: 'row', alignItems: 'center', gap: 8, paddingTop: 11, borderTopWidth: 1, borderTopColor: colors.border }, signOutText: { color: colors.expense, fontSize: 13, fontWeight: '700' },
   versionContainer: { backgroundColor: colors.surfaceHover, borderRadius: 10, borderWidth: 1, borderColor: colors.border, padding: 12, gap: 8 },
   versionRow: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' },
