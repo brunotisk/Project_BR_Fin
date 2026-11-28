@@ -10,11 +10,11 @@ type Icone = keyof typeof Ionicons.glyphMap
 const MODULOS: { rota: string; rotulo: string; icone: Icone; iconeAtivo: Icone; modulo: ModuleKey | null }[] = [
   { rota: 'TodoTab', rotulo: 'Todo List', icone: 'checkbox-outline', iconeAtivo: 'checkbox', modulo: 'todo' },
   { rota: 'AgendaTab', rotulo: 'Agenda', icone: 'calendar-outline', iconeAtivo: 'calendar', modulo: 'agenda' },
+  { rota: 'PokerTab', rotulo: 'Poker', icone: 'diamond-outline', iconeAtivo: 'diamond', modulo: 'financeiro' },
   { rota: 'FinanceiroTab', rotulo: 'Financeiro', icone: 'wallet-outline', iconeAtivo: 'wallet', modulo: 'financeiro' }
 ]
 
 export const SUBABAS_FINANCEIRO: { rota: string; rotulo: string; icone: Icone }[] = [
-  { rota: 'PokerTab', rotulo: 'Poker', icone: 'diamond-outline' },
   { rota: 'CartoesTab', rotulo: 'Cartões', icone: 'card-outline' },
   { rota: 'TransacoesTab', rotulo: 'Transações', icone: 'swap-vertical-outline' },
   { rota: 'PlanejamentoTab', rotulo: 'Planejamento', icone: 'grid-outline' }
@@ -25,7 +25,7 @@ export function DesktopSidebar({ state, navigation, acesso }: BottomTabBarProps 
   const rotaAtiva = state.routes[state.index]?.name
   const rotaFinanceiro = state.routes.find((r) => r.name === 'FinanceiroTab')
   const estadoFinanceiro = rotaFinanceiro?.state
-  const subAtiva = estadoFinanceiro?.routes?.[estadoFinanceiro.index ?? 0]?.name ?? 'PokerTab'
+  const subAtiva = estadoFinanceiro?.routes?.[estadoFinanceiro.index ?? 0]?.name ?? 'CartoesTab'
 
   const abrir = (rota: string, modulo: ModuleKey | null, params?: object) => {
     if (modulo && !acesso[modulo]) {
