@@ -1,11 +1,12 @@
 import { useEffect, useState } from 'react'
-import { ScrollView, StyleSheet, Switch, Text, TouchableOpacity, View } from 'react-native'
+import { ScrollView, StyleSheet, Text, TouchableOpacity, View } from 'react-native'
 import { RouteProp, useNavigation, useRoute } from '@react-navigation/native'
 import { NativeStackNavigationProp } from '@react-navigation/native-stack'
 import { supabase } from '../services/supabase'
 import { colors } from '../theme'
 import { Input } from '../components/Input'
 import { Button } from '../components/Button'
+import { Toggle } from '../components/Toggle'
 import { notify } from '../utils/notify'
 import { hojeISO } from '../utils/datas'
 import { useAuth } from '../services/AuthProvider'
@@ -118,7 +119,7 @@ export function NovoItemScreen() {
 }
 
 function SwitchRow({ label, value, onChange }: { label: string; value: boolean; onChange: (v: boolean) => void }) {
-  return <View style={styles.switchRow}><Text style={styles.switchLabel}>{label}</Text><Switch value={value} onValueChange={onChange} trackColor={{ true: colors.primary }} /></View>
+  return <View style={styles.switchRow}><Text style={styles.switchLabel}>{label}</Text><Toggle accessibilityLabel={label} value={value} onValueChange={onChange} /></View>
 }
 
 const styles = StyleSheet.create({

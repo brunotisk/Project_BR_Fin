@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from 'react'
-import { ScrollView, StyleSheet, Switch, Text, TouchableOpacity, View } from 'react-native'
+import { ScrollView, StyleSheet, Text, TouchableOpacity, View } from 'react-native'
 import { NativeStackNavigationProp } from '@react-navigation/native-stack'
 import { useNavigation } from '@react-navigation/native'
 import { Ionicons } from '@expo/vector-icons'
@@ -9,6 +9,7 @@ import { colors } from '../theme'
 import { formatarData, hojeISO } from '../utils/datas'
 import { Input } from '../components/Input'
 import { Button } from '../components/Button'
+import { Toggle } from '../components/Toggle'
 import { notify } from '../utils/notify'
 
 const DIAS_SEMANA = ['D', 'S', 'T', 'Q', 'Q', 'S', 'S']
@@ -254,7 +255,7 @@ export function NovaTransacaoScreen() {
         <View style={styles.parcelamentoCard}>
           <View style={styles.rowBetween}>
             <View><Text style={styles.parcelamentoTitulo}>Parcelar esta compra?</Text><Text style={styles.parcelamentoDesc}>Gera as parcelas mensais automaticamente</Text></View>
-            <Switch value={isParcelado} onValueChange={setIsParcelado} trackColor={{ false: colors.border, true: colors.primary }} />
+            <Toggle accessibilityLabel="Compra parcelada" value={isParcelado} onValueChange={setIsParcelado} />
           </View>
           {isParcelado && <View style={styles.parcelasCampos}>
             <Input label="Quantidade de Parcelas" placeholder="Ex: 3" keyboardType="numeric" value={totalParcelas} onChangeText={setTotalParcelas} error={erros.parcelas} />

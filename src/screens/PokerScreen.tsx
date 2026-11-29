@@ -8,7 +8,6 @@ import {
   RefreshControl,
   ScrollView,
   StyleSheet,
-  Switch,
   Text,
   TextInput,
   TouchableOpacity,
@@ -60,6 +59,7 @@ import {
 import type { FormatoNegativoPoker, LocalPokerConfig, FotoPoker, MetadadoContagemFotoPoker } from '../services/planilhasService'
 import { CartaoCredito, LancamentoPoker } from '../types'
 import { PloCalculator } from '../components/PloCalculator'
+import { Toggle } from '../components/Toggle'
 
 const MESES_ABREVIADOS = ['jan', 'fev', 'mar', 'abr', 'mai', 'jun', 'jul', 'ago', 'set', 'out', 'nov', 'dez']
 const MESES = ['Janeiro', 'Fevereiro', 'Março', 'Abril', 'Maio', 'Junho', 'Julho', 'Agosto', 'Setembro', 'Outubro', 'Novembro', 'Dezembro']
@@ -1740,7 +1740,7 @@ export function PokerScreen() {
                   <Text style={styles.aplicarTaxaSub}>{aplicarTaxa ? `${taxaPadraoPercentual}% calculados automaticamente sobre o buy-in` : 'Nenhuma taxa será adicionada'}</Text>
                 </View>
                 <View style={styles.aplicarTaxaControle}>
-                  <Switch value={aplicarTaxa} onValueChange={handleToggleTaxa} trackColor={{ false: '#CBD5E1', true: '#22C55E' }} thumbColor="#fff" />
+                  <Toggle accessibilityLabel="Aplicar taxa" value={aplicarTaxa} onValueChange={handleToggleTaxa} corAtiva="#22C55E" />
                   <Text style={[styles.aplicarTaxaEstado, aplicarTaxa && styles.aplicarTaxaEstadoAtivo]}>{aplicarTaxa ? 'Sim' : 'Não'}</Text>
                 </View>
               </View>

@@ -145,7 +145,10 @@ class NhostQuery implements PromiseLike<any> {
       const limit = this.rowLimit === undefined ? '' : `limit: ${this.rowLimit} `
       const offset = this.rowOffset === undefined ? '' : `offset: ${this.rowOffset} `
       const args = [where, order, limit, offset].filter(Boolean).join(', ')
-      const requested = this.selectText ? await this.selection(parseSelect(this.selectText)) : 'id'
+      const requested = this.selectText
+        ? await this.selection(parseSelect(this.selectText))
+        : this.action === 'select' ? 'id' : null
+      const returningSelection = requested ? ` returning { ${requested} }` : ''
       let query: string
       let root: string
       let returning = false
@@ -165,20 +168,20 @@ class NhostQuery implements PromiseLike<any> {
         }
         returning = true
         variables = { objects }
-        query = `mutation($objects: [${table}_insert_input!]!) { ${root}(objects: $objects${conflict}) { affected_rows returning { ${requested} } } }`
+        query = `mutation($objects: [${table}_insert_input!]!) { ${root}(objects: $objects${conflict}) { affected_rows${returningSelection} } }`
       } else if (this.action === 'update') {
         root = `update_${table}`; returning = true
         variables = { values: this.values || {} }
-        query = `mutation($values: ${table}_set_input!) { ${root}(${where || 'where: {}'}, _set: $values) { affected_rows returning { ${requested} } } }`
+        query = `mutation($values: ${table}_set_input!) { ${root}(${where || 'where: {}'}, _set: $values) { affected_rows${returningSelection} } }`
       } else {
         root = `delete_${table}`; returning = true
-        query = `mutation { ${root}(${where || 'where: {}'}) { affected_rows returning { ${requested} } } }`
+        query = `mutation { ${root}(${where || 'where: {}'}) { affected_rows${returningSelection} } }`
       }
 
       const response = await this.owner.request(query, variables)
       if (response.error) return { data: null, error: response.error }
       let data = response.data?.[root]
-      if (returning) data = data?.returning ?? null
+      if (returning) data = requested ? data?.returning ?? null : null
       if (this.singleResult) {
         const rows = Array.isArray(data) ? data : data == null ? [] : [data]
         if (rows.length === 0 && this.singleResult === 'maybeSingle') data = null

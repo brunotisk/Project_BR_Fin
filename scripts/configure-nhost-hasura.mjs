@@ -208,6 +208,34 @@ try {
     }
   }
 
+  // Migration 20261128190000 adds Poker access to an existing preference row.
+  // Keep the existing row filters/checks and append only the new column to
+  // the permissions already assigned to the app role.
+  const preferencesTable = tables.find((table) => table.name === 'preferencias_acesso_modulos')
+  const preferencesMetadata = (currentSource.tables || []).find((item) => item.table.schema === 'public' && item.table.name === 'preferencias_acesso_modulos')
+  if (preferencesTable?.columns.includes('poker_ativo') && preferencesMetadata) {
+    const tableRef = { schema: 'public', name: 'preferencias_acesso_modulos' }
+    for (const [operation, key] of [['select', 'select_permissions'], ['insert', 'insert_permissions'], ['update', 'update_permissions']]) {
+      const permissionEntry = (preferencesMetadata[key] || []).find((item) => item.role === role)
+      const columns = permissionEntry?.permission?.columns
+      if (Array.isArray(columns) && !columns.includes('poker_ativo')) {
+        commands.push({
+          type: `pg_drop_${operation}_permission`,
+          args: { source, table: tableRef, role }
+        })
+        commands.push({
+          type: `pg_create_${operation}_permission`,
+          args: {
+            source,
+            table: tableRef,
+            role,
+            permission: { ...permissionEntry.permission, columns: [...columns, 'poker_ativo'] }
+          }
+        })
+      }
+    }
+  }
+
   const storageFileTable = currentSource.tables?.find((item) => item.table.schema === 'storage' && item.table.name === 'files')
   if (storageFileTable) {
     const storageFilter = { _and: [

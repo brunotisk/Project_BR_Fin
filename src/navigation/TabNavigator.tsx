@@ -2,7 +2,7 @@ import { createBottomTabNavigator } from '@react-navigation/bottom-tabs'
 import { createNativeStackNavigator } from '@react-navigation/native-stack'
 import { ActivityIndicator, Text, TouchableOpacity, View } from 'react-native'
 import { useSafeAreaInsets } from 'react-native-safe-area-context'
-import { Ionicons } from '@expo/vector-icons'
+import { Ionicons, MaterialCommunityIcons } from '@expo/vector-icons'
 import { TransacoesScreen } from '../screens/TransacoesScreen'
 import { PlanejamentoFinanceiroScreen } from '../screens/PlanejamentoFinanceiroScreen'
 import { CartoesControleScreen } from '../screens/CartoesControleScreen'
@@ -21,6 +21,7 @@ import { DesktopSidebar } from './DesktopSidebar'
 export type BottomTabParamList = {
   TodoTab: undefined
   AgendaTab: undefined
+  PokerTab: undefined
   FinanceiroTab: undefined
   ConfiguracoesTab: undefined
   TransacoesTab: undefined
@@ -42,6 +43,7 @@ function comSwipe(Screen: React.ComponentType<any>, larguraMaximaDesktop = 1100)
 
 const SwipeTodo = comSwipe(TodoListScreen)
 const SwipeAgenda = comSwipe(AgendaScreen)
+const SwipePoker = comSwipe(PokerScreen, 1600)
 const SwipeFinanceiro = comSwipe(FinanceiroNavigator, 1600)
 const SwipeConfiguracoes = comSwipe(ConfiguracoesScreen, 960)
 
@@ -58,7 +60,7 @@ function TabNavigatorContent() {
   // extra strip below the tab bar, making its bottom edge look clipped.
   const bottomInset = insets.bottom
   if (!carregado) return <View style={{ flex: 1, alignItems: 'center', justifyContent: 'center', backgroundColor: colors.background }}><ActivityIndicator color={colors.primary} /></View>
-  const primeiraTelaAtiva = acesso.todo ? 'TodoTab' : acesso.agenda ? 'AgendaTab' : acesso.financeiro ? 'FinanceiroTab' : 'ConfiguracoesTab'
+  const primeiraTelaAtiva = acesso.todo ? 'TodoTab' : acesso.agenda ? 'AgendaTab' : acesso.poker ? 'PokerTab' : acesso.financeiro ? 'FinanceiroTab' : 'ConfiguracoesTab'
   const listeners = (modulo: ModuleKey) => ({ tabPress: (event: { preventDefault: () => void }) => {
     if (acesso[modulo]) return
     event.preventDefault()
@@ -98,16 +100,8 @@ function TabNavigatorContent() {
     }}>
       <Tab.Screen name="TodoTab" component={SwipeTodo} listeners={listeners('todo')} options={{ tabBarLabel: 'Todo List', tabBarIcon: ({ color, size, focused }) => <View style={{ width: size + 4, height: size + 4 }}><Ionicons name={focused ? 'checkbox' : 'checkbox-outline'} size={size} color={acesso.todo ? color : '#94A3B8'} />{!acesso.todo && <Ionicons name="lock-closed" size={10} color="#94A3B8" style={{ position: 'absolute', right: -4, bottom: -2 }} />}</View> }} />
       <Tab.Screen name="AgendaTab" component={SwipeAgenda} listeners={listeners('agenda')} options={{ tabBarLabel: 'Agenda', tabBarIcon: ({ color, size, focused }) => <View style={{ width: size + 4, height: size + 4 }}><Ionicons name={focused ? 'calendar' : 'calendar-outline'} size={size} color={acesso.agenda ? color : '#94A3B8'} />{!acesso.agenda && <Ionicons name="lock-closed" size={10} color="#94A3B8" style={{ position: 'absolute', right: -4, bottom: -2 }} />}</View> }} />
-      <Tab.Screen name="FinanceiroTab" component={SwipeFinanceiro} listeners={({ navigation }) => ({
-        tabPress: (event) => {
-          if (!acesso.financeiro) {
-            event.preventDefault()
-            notify('Tela desativada', 'Habilite este módulo em Configurações para acessá-lo.')
-            return
-          }
-          ;(navigation as any).navigate('FinanceiroTab', { screen: 'PokerTab' })
-        }
-      })} options={{ tabBarLabel: 'Financeiro', tabBarIcon: ({ color, size, focused }) => <View style={{ width: size + 4, height: size + 4 }}><Ionicons name={focused ? 'wallet' : 'wallet-outline'} size={size} color={acesso.financeiro ? color : '#94A3B8'} />{!acesso.financeiro && <Ionicons name="lock-closed" size={10} color="#94A3B8" style={{ position: 'absolute', right: -4, bottom: -2 }} />}</View> }} />
+      <Tab.Screen name="PokerTab" component={SwipePoker} listeners={listeners('poker')} options={{ tabBarLabel: 'Poker', tabBarIcon: ({ color, size, focused }) => <View style={{ width: size + 4, height: size + 4 }}><MaterialCommunityIcons name={focused ? 'cards-spade' : 'cards-spade-outline'} size={size} color={acesso.poker ? color : '#94A3B8'} />{!acesso.poker && <Ionicons name="lock-closed" size={10} color="#94A3B8" style={{ position: 'absolute', right: -4, bottom: -2 }} />}</View> }} />
+      <Tab.Screen name="FinanceiroTab" component={SwipeFinanceiro} listeners={listeners('financeiro')} options={{ tabBarLabel: 'Financeiro', tabBarIcon: ({ color, size, focused }) => <View style={{ width: size + 4, height: size + 4 }}><Ionicons name={focused ? 'wallet' : 'wallet-outline'} size={size} color={acesso.financeiro ? color : '#94A3B8'} />{!acesso.financeiro && <Ionicons name="lock-closed" size={10} color="#94A3B8" style={{ position: 'absolute', right: -4, bottom: -2 }} />}</View> }} />
       <Tab.Screen name="ConfiguracoesTab" component={SwipeConfiguracoes} options={{ tabBarLabel: 'Config.', tabBarIcon: ({ color, size, focused }) => <Ionicons name={focused ? 'settings' : 'settings-outline'} size={size} color={color} /> }} />
     </Tab.Navigator>
   )
@@ -115,7 +109,6 @@ function TabNavigatorContent() {
 
 type FinanceParamList = {
   CartoesTab: undefined
-  PokerTab: undefined
   TransacoesTab: undefined
   PlanejamentoTab: undefined
 }
@@ -124,13 +117,11 @@ const FinanceStack = createNativeStackNavigator<FinanceParamList>()
 function FinanceiroNavigator() {
   // No computador as subabas ficam na barra lateral, então o cabeçalho com abas some.
   const { modo } = useLayoutMode()
-  return <FinanceStack.Navigator initialRouteName="PokerTab" screenOptions={{ headerShown: modo !== 'desktop', header: ({ navigation, route }) => <View style={{ backgroundColor: colors.surface, borderBottomWidth: 1, borderBottomColor: colors.border }}><View style={{ flexDirection: 'row', paddingHorizontal: 6 }}>{([
-    ['PokerTab', 'Poker'],
+  return <FinanceStack.Navigator initialRouteName="CartoesTab" screenOptions={{ headerShown: modo !== 'desktop', header: ({ navigation, route }) => <View style={{ backgroundColor: colors.surface, borderBottomWidth: 1, borderBottomColor: colors.border }}><View style={{ flexDirection: 'row', paddingHorizontal: 6 }}>{([
     ['CartoesTab', 'Cartões'],
     ['TransacoesTab', 'Transações'],
     ['PlanejamentoTab', 'Planejamento']
   ] as const).map(([name, label]) => <TouchableOpacity key={name} onPress={() => navigation.navigate(name)} style={{ flex: 1, alignItems: 'center', paddingHorizontal: 2, paddingVertical: 13, borderBottomWidth: route.name === name ? 2 : 0, borderBottomColor: colors.primary }}><Text numberOfLines={1} style={{ color: route.name === name ? colors.primary : colors.muted, fontSize: 11.5, fontWeight: '700' }}>{label}</Text></TouchableOpacity>)}</View></View> }}>
-    <FinanceStack.Screen name="PokerTab" component={PokerScreen} />
     <FinanceStack.Screen name="CartoesTab" component={CartoesControleScreen} />
     <FinanceStack.Screen name="TransacoesTab" component={TransacoesScreen} />
     <FinanceStack.Screen name="PlanejamentoTab" component={PlanejamentoFinanceiroScreen} />

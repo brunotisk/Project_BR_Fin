@@ -4,10 +4,10 @@ import { supabase } from './supabase'
 import { useAuth } from './AuthProvider'
 import { notify } from '../utils/notify'
 
-export type ModuleKey = 'todo' | 'agenda' | 'financeiro'
+export type ModuleKey = 'todo' | 'agenda' | 'financeiro' | 'poker'
 export type ModuleAccess = Record<ModuleKey, boolean>
 
-const ACESSO_PADRAO: ModuleAccess = { todo: true, agenda: true, financeiro: true }
+const ACESSO_PADRAO: ModuleAccess = { todo: true, agenda: true, financeiro: true, poker: true }
 type ModuleAccessContextValue = {
   acesso: ModuleAccess
   carregado: boolean
@@ -31,13 +31,13 @@ export function ModuleAccessProvider({ children }: { children: ReactNode }) {
       return () => { ativo = false }
     }
     supabase.from('preferencias_acesso_modulos')
-      .select('todo_lista_ativo, agenda_ativo, financeiro_ativo')
+      .select('todo_lista_ativo, agenda_ativo, financeiro_ativo, poker_ativo')
       .eq('usuario_id', usuarioId)
       .maybeSingle()
       .then(({ data, error }) => {
         if (!ativo) return
         if (error) console.warn('Não foi possível carregar as preferências de acesso:', error.message)
-        if (data) setAcesso({ todo: data.todo_lista_ativo, agenda: data.agenda_ativo, financeiro: data.financeiro_ativo })
+        if (data) setAcesso({ todo: data.todo_lista_ativo, agenda: data.agenda_ativo, financeiro: data.financeiro_ativo, poker: data.poker_ativo ?? true })
         setCarregado(true)
       })
     return () => { ativo = false }
@@ -52,11 +52,13 @@ export function ModuleAccessProvider({ children }: { children: ReactNode }) {
       usuario_id: usuarioId,
       todo_lista_ativo: proximo.todo,
       agenda_ativo: proximo.agenda,
-      financeiro_ativo: proximo.financeiro
-    })
+      financeiro_ativo: proximo.financeiro,
+      poker_ativo: proximo.poker
+    }, { onConflict: 'usuario_id' })
     if (error) {
       setAcesso(anterior)
-      notify('Não foi possível salvar', 'A preferência de acesso não foi alterada. Tente novamente.')
+      console.error('Não foi possível salvar a preferência de acesso:', error)
+      notify('Não foi possível salvar', error.message || 'A preferência de acesso não foi alterada. Tente novamente.')
     }
   }, [acesso, usuarioId])
 

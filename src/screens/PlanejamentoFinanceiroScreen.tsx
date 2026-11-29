@@ -433,75 +433,98 @@ export function PlanejamentoFinanceiroScreen() {
     textoEstado || null
   ].filter(Boolean).join(' · ')
 
+  // Box de edição (fica junto do título no computador; na linha de opções no celular).
+  const boxEdicao = (
+    <View style={[styles.boxLinha, modoEdicao && styles.boxEdicaoAtivo]}>
+      <TouchableOpacity
+        accessibilityRole="button"
+        accessibilityLabel={modoEdicao ? 'Concluir edição' : 'Editar planejamento'}
+        accessibilityHint={agrupada ? 'Disponível só na visão detalhada' : undefined}
+        accessibilityState={{ selected: modoEdicao, disabled: agrupada }}
+        disabled={agrupada}
+        style={[styles.botaoMes, styles.botaoCompacto, modoEdicao && styles.botaoEdicaoAtivo, agrupada && { opacity: 0.5 }]}
+        onPress={() => { setModoEdicao((e) => !e); fecharMenu() }}
+      >
+        <Ionicons name={modoEdicao ? 'lock-open-outline' : agrupada ? 'lock-closed-outline' : 'create-outline'} size={14} color={modoEdicao ? '#fff' : colors.primary} />
+        <Text style={[styles.botaoMesTexto, modoEdicao && { color: '#fff' }]}> {modoEdicao ? 'Concluir edição' : 'Editar'}</Text>
+      </TouchableOpacity>
+      {modoEdicao && <>
+        <TouchableOpacity style={[styles.botaoMes, styles.botaoCompacto]} onPress={() => adicionarMes('inicio')}>
+          <Ionicons name="add" size={14} color={colors.primary} /><Text style={styles.botaoMesTexto}>Mês antes</Text>
+        </TouchableOpacity>
+        <TouchableOpacity style={[styles.botaoMes, styles.botaoCompacto]} onPress={() => adicionarMes('fim')}>
+          <Ionicons name="add" size={14} color={colors.primary} /><Text style={styles.botaoMesTexto}>Mês depois</Text>
+        </TouchableOpacity>
+        <TouchableOpacity style={[styles.botaoMes, styles.botaoCompacto]} onPress={() => setGerenciarGrupos(true)}>
+          <Ionicons name="folder-open-outline" size={14} color={colors.primary} /><Text style={styles.botaoMesTexto}> Grupos ({grupos.length})</Text>
+        </TouchableOpacity>
+      </>}
+    </View>
+  )
+
+  // Boxes de visualização (não alteram dados).
+  const boxesVisualizacao = <>
+    <View style={styles.boxLinha}>
+      <Text style={styles.boxTitulo}>Gastos</Text>
+      {grupos.length > 0 && <View style={styles.zoomGrupo}>
+        {([['detalhada', 'Detalhada', 'list-outline'], ['agrupada', 'Agrupada', 'folder-outline']] as [VisaoGastos, string, keyof typeof Ionicons.glyphMap][]).map(([valor, rotulo, icone]) => (
+          <TouchableOpacity key={valor} accessibilityRole="button" accessibilityState={{ selected: visaoGastos === valor }} onPress={() => { definirVisaoGastos(valor); fecharMenu() }} style={[styles.zoomOpcao, styles.zoomOpcaoCompacta, visaoGastos === valor && styles.zoomOpcaoAtiva]}>
+            <Ionicons name={icone} size={13} color={visaoGastos === valor ? '#fff' : colors.primary} />
+            <Text style={[styles.botaoMesTexto, visaoGastos === valor && { color: '#fff' }]}>{rotulo}</Text>
+          </TouchableOpacity>
+        ))}
+      </View>}
+      <TouchableOpacity accessibilityRole="switch" accessibilityState={{ checked: mostrarPct }} accessibilityLabel="Mostrar percentuais dos gastos" onPress={() => { alternarPct(); fecharMenu() }} style={[styles.botaoMes, styles.botaoCompacto, mostrarPct && styles.botaoEdicaoAtivo]}>
+        <Ionicons name="pie-chart-outline" size={13} color={mostrarPct ? '#fff' : colors.primary} />
+        <Text style={[styles.botaoMesTexto, mostrarPct && { color: '#fff' }]}> %</Text>
+      </TouchableOpacity>
+    </View>
+    <View style={styles.boxLinha}>
+      <Text style={styles.boxTitulo}>Filtros</Text>
+      <TouchableOpacity style={[styles.botaoMes, styles.botaoCompacto]} onPress={() => { setSeletorMeses(true); fecharMenu() }}>
+        <Ionicons name="calendar-outline" size={14} color={colors.primary} /><Text style={styles.botaoMesTexto}> Meses ({visiveisPlano.length}/{plano.meses.length})</Text>
+      </TouchableOpacity>
+    </View>
+    <View style={styles.boxLinha}>
+      <Text style={styles.boxTitulo}>Zoom</Text>
+      <View style={styles.zoomGrupo}>
+        {([['padrao', '100%', 'search-outline'], ['reduzido', '50%', 'remove-circle-outline'], ['ajustar', 'Tudo', 'scan-outline']] as [NivelZoom, string, keyof typeof Ionicons.glyphMap][]).map(([valor, rotulo, icone]) => (
+          <TouchableOpacity key={valor} accessibilityRole="button" accessibilityLabel={valor === 'ajustar' ? 'Ajustar a tabela inteira na tela' : `Zoom ${rotulo}`} accessibilityState={{ selected: zoom === valor }} onPress={() => { definirZoom(valor); fecharMenu() }} style={[styles.zoomOpcao, styles.zoomOpcaoCompacta, zoom === valor && styles.zoomOpcaoAtiva]}>
+            <Ionicons name={icone} size={13} color={zoom === valor ? '#fff' : colors.primary} />
+            <Text style={[styles.botaoMesTexto, zoom === valor && { color: '#fff' }]}>{rotulo}</Text>
+          </TouchableOpacity>
+        ))}
+      </View>
+    </View>
+  </>
+
   return (
     <View style={styles.container}>
       <View style={[styles.header, celular && !menuAberto && { paddingBottom: 6 }]}>
-        {/* Título com o box de edição ao lado; Filtros e Zoom à direita na mesma linha. */}
+        {/* Primeira linha nunca quebra: título + Editar à esquerda; Gastos, Filtros e Zoom à direita,
+            com rolagem horizontal quando não cabem. No celular as opções ficam no menu, numa linha rolável abaixo. */}
         <View style={styles.linhaTitulo}>
-          <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
+          <View style={styles.blocoTitulo}>
             <Text style={styles.title}>Planejamento</Text>
             <TouchableOpacity accessibilityRole="button" accessibilityLabel="Como usar o planejamento" hitSlop={8} onPress={() => setAjudaVisivel(true)} style={styles.botaoAjuda}>
               <Ionicons name="information-circle-outline" size={24} color={colors.primary} />
             </TouchableOpacity>
           </View>
-          {celular && <TouchableOpacity accessibilityRole="button" accessibilityState={{ expanded: menuAberto }} accessibilityLabel="Opções de visualização" onPress={() => setMenuAberto((a) => !a)} style={[styles.botaoMenu, menuAberto && styles.botaoMenuAberto]}>
+          {celular ? <TouchableOpacity accessibilityRole="button" accessibilityState={{ expanded: menuAberto }} accessibilityLabel="Opções de visualização" onPress={() => setMenuAberto((a) => !a)} style={[styles.botaoMenu, styles.botaoMenuLinha, menuAberto && styles.botaoMenuAberto]}>
             <Ionicons name="options-outline" size={16} color={menuAberto ? '#fff' : colors.primary} />
             <Text numberOfLines={1} style={[styles.botaoMenuTexto, menuAberto && { color: '#fff' }]}>{resumoMenu}</Text>
             <Ionicons name={menuAberto ? 'chevron-up' : 'chevron-down'} size={16} color={menuAberto ? '#fff' : colors.primary} />
-          </TouchableOpacity>}
-          {mostrarOpcoes || modoEdicao ? <View style={[styles.box, modoEdicao && styles.boxEdicaoAtivo]}>
-            <TouchableOpacity accessibilityRole="button" accessibilityState={{ selected: modoEdicao, disabled: agrupada }} disabled={agrupada} style={[styles.botaoMes, modoEdicao && styles.botaoEdicaoAtivo, agrupada && { opacity: 0.5 }]} onPress={() => { setModoEdicao((e) => !e); fecharMenu() }}>
-              <Ionicons name={modoEdicao ? 'lock-open-outline' : agrupada ? 'lock-closed-outline' : 'create-outline'} size={14} color={modoEdicao ? '#fff' : colors.primary} />
-              <Text style={[styles.botaoMesTexto, modoEdicao && { color: '#fff' }]}> {modoEdicao ? 'Concluir edição' : agrupada ? 'Editar (só na detalhada)' : 'Editar'}</Text>
-            </TouchableOpacity>
-            {modoEdicao && <>
-              <TouchableOpacity style={styles.botaoMes} onPress={() => adicionarMes('inicio')}>
-                <Ionicons name="add" size={14} color={colors.primary} /><Text style={styles.botaoMesTexto}>Mês antes</Text>
-              </TouchableOpacity>
-              <TouchableOpacity style={styles.botaoMes} onPress={() => adicionarMes('fim')}>
-                <Ionicons name="add" size={14} color={colors.primary} /><Text style={styles.botaoMesTexto}>Mês depois</Text>
-              </TouchableOpacity>
-              <TouchableOpacity style={styles.botaoMes} onPress={() => setGerenciarGrupos(true)}>
-                <Ionicons name="folder-open-outline" size={14} color={colors.primary} /><Text style={styles.botaoMesTexto}> Grupos ({grupos.length})</Text>
-              </TouchableOpacity>
-            </>}
-          </View> : null}
-          {/* Boxes de visualização (não alteram dados), alinhados à direita. */}
-          {mostrarOpcoes && <View style={[styles.linhaBoxes, modo !== 'desktop' && styles.linhaBoxesCelular]}>
-            <View style={styles.box}>
-              <Text style={styles.boxTitulo}>Gastos</Text>
-              {grupos.length > 0 && <View style={styles.zoomGrupo}>
-                {([['detalhada', 'Detalhada', 'list-outline'], ['agrupada', 'Agrupada', 'folder-outline']] as [VisaoGastos, string, keyof typeof Ionicons.glyphMap][]).map(([valor, rotulo, icone]) => (
-                  <TouchableOpacity key={valor} accessibilityRole="button" accessibilityState={{ selected: visaoGastos === valor }} onPress={() => { definirVisaoGastos(valor); fecharMenu() }} style={[styles.zoomOpcao, visaoGastos === valor && styles.zoomOpcaoAtiva]}>
-                    <Ionicons name={icone} size={13} color={visaoGastos === valor ? '#fff' : colors.primary} />
-                    <Text style={[styles.botaoMesTexto, visaoGastos === valor && { color: '#fff' }]}>{rotulo}</Text>
-                  </TouchableOpacity>
-                ))}
-              </View>}
-              <TouchableOpacity accessibilityRole="switch" accessibilityState={{ checked: mostrarPct }} accessibilityLabel="Mostrar percentuais dos gastos" onPress={() => { alternarPct(); fecharMenu() }} style={[styles.botaoMes, mostrarPct && styles.botaoEdicaoAtivo]}>
-                <Ionicons name="pie-chart-outline" size={13} color={mostrarPct ? '#fff' : colors.primary} />
-                <Text style={[styles.botaoMesTexto, mostrarPct && { color: '#fff' }]}> %</Text>
-              </TouchableOpacity>
-            </View>
-            <View style={styles.box}>
-              <Text style={styles.boxTitulo}>Filtros</Text>
-              <TouchableOpacity style={styles.botaoMes} onPress={() => { setSeletorMeses(true); fecharMenu() }}>
-                <Ionicons name="calendar-outline" size={14} color={colors.primary} /><Text style={styles.botaoMesTexto}> Meses ({visiveisPlano.length}/{plano.meses.length})</Text>
-              </TouchableOpacity>
-            </View>
-            <View style={styles.box}>
-              <Text style={styles.boxTitulo}>Zoom</Text>
-              <View style={styles.zoomGrupo}>
-                {([['padrao', '100%', 'search-outline'], ['reduzido', '50%', 'remove-circle-outline'], ['ajustar', 'Tudo', 'scan-outline']] as [NivelZoom, string, keyof typeof Ionicons.glyphMap][]).map(([valor, rotulo, icone]) => (
-                  <TouchableOpacity key={valor} accessibilityRole="button" accessibilityLabel={valor === 'ajustar' ? 'Ajustar a tabela inteira na tela' : `Zoom ${rotulo}`} accessibilityState={{ selected: zoom === valor }} onPress={() => { definirZoom(valor); fecharMenu() }} style={[styles.zoomOpcao, zoom === valor && styles.zoomOpcaoAtiva]}>
-                    <Ionicons name={icone} size={13} color={zoom === valor ? '#fff' : colors.primary} />
-                    <Text style={[styles.botaoMesTexto, zoom === valor && { color: '#fff' }]}>{rotulo}</Text>
-                  </TouchableOpacity>
-                ))}
-              </View>
-            </View>
-          </View>}
+          </TouchableOpacity> : <>
+            {boxEdicao}
+            <ScrollView horizontal showsHorizontalScrollIndicator={false} style={styles.rolagemBoxes} contentContainerStyle={styles.linhaBoxes}>
+              {boxesVisualizacao}
+            </ScrollView>
+          </>}
         </View>
+        {celular && (menuAberto || modoEdicao) && <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={[styles.linhaBoxes, styles.linhaBoxesCelular]}>
+          {boxEdicao}
+          {menuAberto && boxesVisualizacao}
+        </ScrollView>}
 
         {mostrarOpcoes && <Text style={[styles.subtitle, { marginTop: -6 }]}>Projeção mensal de entradas e gastos{textoEstado ? ` · ${textoEstado}` : ''}</Text>}
       </View>
@@ -911,10 +934,17 @@ const styles = StyleSheet.create({
   dicaModal: { fontSize: 12, color: colors.muted, lineHeight: 17 },
   container: { flex: 1, backgroundColor: colors.background },
   header: { padding: 16, paddingBottom: 10, gap: 10 },
-  linhaTitulo: { flexDirection: 'row', alignItems: 'center', flexWrap: 'wrap', gap: 10 },
-  linhaBoxes: { flexDirection: 'row', flexWrap: 'wrap', gap: 8, marginLeft: 'auto' },
-  // No celular os boxes ocupam uma linha própria e quebram, em vez de sair da tela.
-  linhaBoxesCelular: { width: '100%', marginLeft: 0 },
+  // A primeira linha nunca quebra; o que não cabe rola na horizontal.
+  linhaTitulo: { flexDirection: 'row', alignItems: 'center', flexWrap: 'nowrap', gap: 12 },
+  blocoTitulo: { flexDirection: 'row', alignItems: 'center', gap: 6, flexShrink: 0 },
+  rolagemBoxes: { flex: 1, minWidth: 0 },
+  linhaBoxes: { flexGrow: 1, flexDirection: 'row', flexWrap: 'nowrap', alignItems: 'center', justifyContent: 'flex-end', gap: 8 },
+  // No celular as opções do menu ficam numa linha própria, rolável, alinhada à esquerda.
+  linhaBoxesCelular: { justifyContent: 'flex-start' },
+  boxLinha: { flexDirection: 'row', alignItems: 'center', flexWrap: 'nowrap', gap: 5, flexShrink: 0, padding: 5, borderRadius: 14, borderWidth: 1, borderColor: colors.border, backgroundColor: colors.primaryLight },
+  botaoCompacto: { paddingHorizontal: 9, paddingVertical: 6 },
+  zoomOpcaoCompacta: { paddingHorizontal: 8, paddingVertical: 6 },
+  botaoMenuLinha: { flex: 1, minWidth: 0, width: 'auto' },
   box: { flexDirection: 'row', alignItems: 'center', flexWrap: 'wrap', gap: 6, maxWidth: '100%', flexShrink: 1, padding: 6, borderRadius: 14, borderWidth: 1, borderColor: colors.border, backgroundColor: colors.primaryLight },
   boxEdicaoAtivo: { borderColor: colors.primary },
   boxTitulo: { fontSize: 11, fontWeight: '800', color: colors.textSecondary, textTransform: 'uppercase', paddingHorizontal: 4 },
