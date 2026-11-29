@@ -208,17 +208,24 @@ try {
     }
   }
 
-  // Migration 20261128190000 adds Poker access to an existing preference row.
-  // Keep the existing row filters/checks and append only the new column to
-  // the permissions already assigned to the app role.
-  const preferencesTable = tables.find((table) => table.name === 'preferencias_acesso_modulos')
-  const preferencesMetadata = (currentSource.tables || []).find((item) => item.table.schema === 'public' && item.table.name === 'preferencias_acesso_modulos')
-  if (preferencesTable?.columns.includes('poker_ativo') && preferencesMetadata) {
-    const tableRef = { schema: 'public', name: 'preferencias_acesso_modulos' }
+  // Colunas novas em tabelas que já tinham permissões: as permissões existentes
+  // listam colunas uma a uma, então a coluna nova ficaria invisível para o app.
+  // Mantém filtros/checks existentes e acrescenta só a coluna nova.
+  // - 20261128190000: preferencias_acesso_modulos.poker_ativo
+  // - 20261129200000: categorias.grupo_id
+  const colunasAcrescentadas = [
+    ['preferencias_acesso_modulos', 'poker_ativo'],
+    ['categorias', 'grupo_id']
+  ]
+  for (const [tableName, newColumn] of colunasAcrescentadas) {
+    const tableInfo = tables.find((table) => table.name === tableName)
+    const tableMetadata = (currentSource.tables || []).find((item) => item.table.schema === 'public' && item.table.name === tableName)
+    if (!tableInfo?.columns.includes(newColumn) || !tableMetadata) continue
+    const tableRef = { schema: 'public', name: tableName }
     for (const [operation, key] of [['select', 'select_permissions'], ['insert', 'insert_permissions'], ['update', 'update_permissions']]) {
-      const permissionEntry = (preferencesMetadata[key] || []).find((item) => item.role === role)
+      const permissionEntry = (tableMetadata[key] || []).find((item) => item.role === role)
       const columns = permissionEntry?.permission?.columns
-      if (Array.isArray(columns) && !columns.includes('poker_ativo')) {
+      if (Array.isArray(columns) && !columns.includes(newColumn)) {
         commands.push({
           type: `pg_drop_${operation}_permission`,
           args: { source, table: tableRef, role }
@@ -229,7 +236,7 @@ try {
             source,
             table: tableRef,
             role,
-            permission: { ...permissionEntry.permission, columns: [...columns, 'poker_ativo'] }
+            permission: { ...permissionEntry.permission, columns: [...columns, newColumn] }
           }
         })
       }

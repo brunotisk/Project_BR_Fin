@@ -4,6 +4,7 @@ import { useFocusEffect, useNavigation } from '@react-navigation/native'
 import { useSafeAreaInsets } from 'react-native-safe-area-context'
 import { NativeStackNavigationProp } from '@react-navigation/native-stack'
 import { Ionicons } from '@expo/vector-icons'
+import { IconeCategoria } from '../components/CategoriaIcone'
 import { supabase } from '../services/supabase'
 import { Transacao } from '../types'
 import { colors } from '../theme'
@@ -199,9 +200,15 @@ export function TransacoesScreen() {
               const cartaoNome = item.cartoes_credito?.nome
 
               return (
-                <View style={styles.transacaoCard}>
+                <TouchableOpacity
+                  accessibilityRole="button"
+                  accessibilityLabel={`Editar lançamento ${item.descricao}`}
+                  activeOpacity={0.7}
+                  onPress={() => navigation.navigate('NovaTransacao', { transacaoId: item.id })}
+                  style={styles.transacaoCard}
+                >
                   <View style={[styles.iconeBox, { backgroundColor: corBadge + '18' }]}>
-                    <Ionicons name={iconeNome} size={20} color={corBadge} />
+                    <IconeCategoria icone={item.categorias?.icone} padrao={iconeNome} size={20} color={corBadge} />
                   </View>
                   <View style={styles.transacaoInfo}>
                     <Text style={styles.descricao} numberOfLines={1}>{item.descricao}</Text>
@@ -220,7 +227,7 @@ export function TransacoesScreen() {
                   <Text style={[styles.valor, { color: isReceita ? colors.income : colors.expense }]}>
                     {isReceita ? '+' : '-'} {formatCurrency(Number(item.valor))}
                   </Text>
-                </View>
+                </TouchableOpacity>
               )
             }}
           />
@@ -250,7 +257,7 @@ export function TransacoesScreen() {
                     <View style={styles.catHeader}>
                       <View style={styles.catIdent}>
                         <View style={[styles.catIcone, { backgroundColor: cat.cor + '20' }]}>
-                          <Ionicons name={cat.icone as any} size={16} color={cat.cor} />
+                          <IconeCategoria icone={cat.icone} size={16} color={cat.cor} />
                         </View>
                         <Text style={styles.catNome}>{cat.nome}</Text>
                         <Text style={styles.catQtd}>({cat.quantidade} compras)</Text>

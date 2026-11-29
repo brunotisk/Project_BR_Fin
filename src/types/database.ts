@@ -84,9 +84,16 @@ export type Database = {
         Relationships: Relacao[]
       }
       categorias: {
-        Row: { id: string; usuario_id: string; nome: string; tipo: string; cor: string | null; icone: string | null; criado_em: string }
-        Insert: { id?: string; usuario_id?: string; nome: string; tipo: string; cor?: string | null; icone?: string | null; criado_em?: string }
-        Update: { id?: string; usuario_id?: string; nome?: string; tipo?: string; cor?: string | null; icone?: string | null; criado_em?: string }
+        // grupo_id vem da migration 20261129200000; fica opcional na leitura enquanto ela não for aplicada.
+        Row: { id: string; usuario_id: string; nome: string; tipo: string; cor: string | null; icone: string | null; grupo_id?: string | null; criado_em: string }
+        Insert: { id?: string; usuario_id?: string; nome: string; tipo: string; cor?: string | null; icone?: string | null; grupo_id?: string | null; criado_em?: string }
+        Update: { id?: string; usuario_id?: string; nome?: string; tipo?: string; cor?: string | null; icone?: string | null; grupo_id?: string | null; criado_em?: string }
+        Relationships: Relacao[]
+      }
+      grupos_categorias: {
+        Row: { id: string; usuario_id: string; nome: string; cor: string | null; ordem: number; criado_em: string }
+        Insert: { id?: string; usuario_id?: string; nome: string; cor?: string | null; ordem?: number; criado_em?: string }
+        Update: { id?: string; usuario_id?: string; nome?: string; cor?: string | null; ordem?: number; criado_em?: string }
         Relationships: Relacao[]
       }
       contas: {

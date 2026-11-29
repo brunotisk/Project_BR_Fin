@@ -22,10 +22,10 @@ import { colors } from '../theme'
 export type RootStackParamList = {
   Login: undefined
   Main: undefined
-  NovaTransacao: undefined
+  NovaTransacao: { transacaoId?: string } | undefined
   NovaConta: undefined
   Contas: undefined
-  NovaCategoria: undefined
+  NovaCategoria: { categoriaId?: string; grupoId?: string | null } | undefined
   Categorias: undefined
   NovaMeta: undefined
   NovoOrcamento: undefined

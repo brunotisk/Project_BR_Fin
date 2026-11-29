@@ -16,6 +16,7 @@ export type BandeiraCartao = 'mastercard' | 'visa' | 'elo' | 'amex' | 'hipercard
 
 export type Perfil = Linha<'profiles'>
 export type Categoria = Omit<Linha<'categorias'>, 'tipo'> & { tipo: TipoTransacao }
+export type GrupoCategoria = Linha<'grupos_categorias'>
 export type Conta = Omit<Linha<'contas'>, 'tipo'> & { tipo: TipoConta }
 export type CartaoCredito = Omit<Linha<'cartoes_credito'>, 'bandeira'> & { bandeira: BandeiraCartao }
 export type Transacao = Omit<Linha<'transacoes'>, 'tipo' | 'status'> & {
