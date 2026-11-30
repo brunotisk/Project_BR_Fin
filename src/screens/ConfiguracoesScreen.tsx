@@ -14,8 +14,10 @@ import { APP_INFO } from '../constants/version'
 import { useModuleAccess } from '../services/ModuleAccessProvider'
 import { LARGURA_MINIMA_DESKTOP, useLayoutMode } from '../services/LayoutModeProvider'
 import type { PreferenciaLayout } from '../services/LayoutModeProvider'
-import { carregarConfiguracoesLocaisPoker, carregarFormatoNegativoPoker, carregarJogosCalculadoraPoker, carregarLocaisPoker, carregarTaxaPadraoPoker, enviarLogoLocalPoker, limparCacheDadosRemotos, removerLogoLocalPoker, salvarConfiguracoesLocaisPoker, salvarFormatoNegativoPoker, salvarJogosCalculadoraPoker, salvarLocaisPoker, salvarTaxaPadraoPoker, sincronizarConfiguracoesLocaisPoker } from '../services/planilhasService'
+import { carregarConfiguracoesLocaisPoker, carregarFormatoNegativoPoker, carregarJogosCalculadoraPoker, carregarLocaisPoker, carregarTaxaPadraoPoker, enviarLogoLocalPoker, limparCacheDadosRemotos, POKER_CLUB_MANAGER_EMAIL, removerLogoLocalPoker, salvarConfiguracoesLocaisPoker, salvarFormatoNegativoPoker, salvarJogosCalculadoraPoker, salvarLocaisPoker, salvarTaxaPadraoPoker, sincronizarConfiguracoesLocaisPoker } from '../services/planilhasService'
 import type { FormatoNegativoPoker, JogoCalculadoraPoker, LocalPokerConfig } from '../services/planilhasService'
+import { carregarNumPerguntasQuizPoker, carregarTiposQuizPoker, QUIZ_OPCOES_NUM_PERGUNTAS, QUIZ_TIPOS, salvarNumPerguntasQuizPoker, salvarTiposQuizPoker } from '../utils/pokerQuiz'
+import type { QuizTipo } from '../utils/pokerQuiz'
 import type { ModuleKey } from '../services/ModuleAccessProvider'
 
 type ConviteRecebido = { convite_id: string; agenda_id: string; agenda_nome: string; remetente: string; criado_em: string }
@@ -55,6 +57,9 @@ export function ConfiguracoesScreen() {
   const [taxaPadraoPoker, setTaxaPadraoPoker] = useState(String(carregarTaxaPadraoPoker()))
   const [formatoNegativoPoker, setFormatoNegativoPoker] = useState<FormatoNegativoPoker>(carregarFormatoNegativoPoker())
   const [jogosCalculadoraPoker, setJogosCalculadoraPoker] = useState<JogoCalculadoraPoker[]>(carregarJogosCalculadoraPoker())
+  const [tiposQuizPoker, setTiposQuizPoker] = useState<QuizTipo[]>(carregarTiposQuizPoker())
+  const [numPerguntasQuizPoker, setNumPerguntasQuizPoker] = useState<number>(carregarNumPerguntasQuizPoker())
+  const podeGerenciarClubes = databaseProvider !== 'nhost' || session?.user.email?.toLowerCase() === POKER_CLUB_MANAGER_EMAIL
 
   const carregar = useCallback(async () => {
     void sincronizarConfiguracoesLocaisPoker().then((configs) => {
@@ -172,6 +177,10 @@ export function ConfiguracoesScreen() {
   }
 
   function removerLocalPoker(nome: string) {
+    if (databaseProvider === 'nhost') {
+      notify('Clube compartilhado', 'A remoção do cadastro compartilhado está desativada para preservar torneios e referências de outros usuários.')
+      return
+    }
     const atualizados = locaisPoker.filter((item) => item !== nome)
     const configRemovida = configuracoesLocais.find((item) => item.nome === nome)
     const configs = configuracoesLocais.filter((item) => item.nome !== nome)
@@ -253,6 +262,23 @@ export function ConfiguracoesScreen() {
     salvarJogosCalculadoraPoker(selecionados)
   }
 
+  function alternarTipoQuizPoker(tipo: QuizTipo) {
+    const selecionados = tiposQuizPoker.includes(tipo)
+      ? tiposQuizPoker.filter((item) => item !== tipo)
+      : QUIZ_TIPOS.map((t) => t.id).filter((id) => id === tipo || tiposQuizPoker.includes(id))
+    if (selecionados.length === 0) {
+      notify('Selecione ao menos um tipo', 'O quiz precisa ter pelo menos um tipo de pergunta.')
+      return
+    }
+    setTiposQuizPoker(selecionados)
+    salvarTiposQuizPoker(selecionados)
+  }
+
+  function alterarNumPerguntasQuizPoker(total: number) {
+    setNumPerguntasQuizPoker(total)
+    salvarNumPerguntasQuizPoker(total)
+  }
+
   return <View style={styles.page}>
     <View style={styles.fixedHeader}>
       <Text style={styles.title}>Configurações</Text>
@@ -315,6 +341,26 @@ export function ConfiguracoesScreen() {
             })}
           </View>
         </View>
+        <View style={styles.card}><View style={styles.heading}><View style={styles.icon}><Ionicons name="school-outline" size={20} color={colors.primary} /></View><View style={styles.headingText}><Text style={styles.sectionTitle}>Perguntas do quiz</Text><Text style={styles.itemSub}>Escolha quais tipos de pergunta entram no Quiz da aba Poker.</Text></View></View>
+          <View style={styles.negativeFormatOptions}>
+            {QUIZ_TIPOS.map((tipo) => {
+              const selecionado = tiposQuizPoker.includes(tipo.id)
+              return <TouchableOpacity key={tipo.id} accessibilityRole="checkbox" accessibilityState={{ checked: selecionado }} onPress={() => alternarTipoQuizPoker(tipo.id)} style={[styles.negativeFormatOption, selecionado && styles.negativeFormatOptionActive]}>
+                <Ionicons name={selecionado ? 'checkbox' : 'square-outline'} size={18} color={selecionado ? colors.primary : colors.muted} />
+                <Text style={styles.negativeFormatText}>{tipo.label}</Text>
+              </TouchableOpacity>
+            })}
+          </View>
+          <Text style={[styles.itemSub, { marginTop: 12, marginBottom: 6 }]}>Número de perguntas por rodada</Text>
+          <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8 }}>
+            {QUIZ_OPCOES_NUM_PERGUNTAS.map((total) => {
+              const selecionado = numPerguntasQuizPoker === total
+              return <TouchableOpacity key={total} accessibilityRole="radio" accessibilityState={{ checked: selecionado }} onPress={() => alterarNumPerguntasQuizPoker(total)} style={[styles.negativeFormatOption, { minWidth: 56, justifyContent: 'center' }, selecionado && styles.negativeFormatOptionActive]}>
+                <Text style={[styles.negativeFormatText, selecionado && { color: colors.primary }]}>{total}</Text>
+              </TouchableOpacity>
+            })}
+          </View>
+        </View>
         <View style={styles.card}><View style={styles.heading}><View style={styles.icon}><Ionicons name="pricetag-outline" size={20} color={colors.primary} /></View><View style={styles.headingText}><Text style={styles.sectionTitle}>Taxa padrão</Text><Text style={styles.itemSub}>Percentual usado ao ativar a taxa em um novo lançamento.</Text></View></View>
           <View style={styles.addPokerRow}><TextInput value={taxaPadraoPoker} onChangeText={setTaxaPadraoPoker} placeholder="5" placeholderTextColor={colors.muted} keyboardType="decimal-pad" style={[styles.input, { flex: 1 }]} /><Text style={styles.pokerPercent}>%</Text></View>
           <Button title="Salvar taxa padrão" onPress={salvarTaxaPoker} />
@@ -331,7 +377,7 @@ export function ConfiguracoesScreen() {
             </TouchableOpacity>
           </View>
         </View>
-        <View style={styles.card}><View style={styles.heading}><View style={[styles.icon, { backgroundColor: '#F3E8FF' }]}><Ionicons name="location-outline" size={20} color="#77158D" /></View><View style={styles.headingText}><Text style={styles.sectionTitle}>Locais</Text><Text style={styles.itemSub}>Clubes e locais das sessões</Text></View></View>
+        <View style={styles.card}><View style={styles.heading}><View style={[styles.icon, { backgroundColor: '#F3E8FF' }]}><Ionicons name="location-outline" size={20} color="#77158D" /></View><View style={styles.headingText}><Text style={styles.sectionTitle}>Locais</Text><Text style={styles.itemSub}>{databaseProvider === 'nhost' ? 'Cadastro compartilhado; inclusão e edição restritas ao administrador.' : 'Clubes e locais das sessões'}</Text></View></View>
           <View style={styles.venueList}>{locaisPoker.map((nome, indice) => {
             const config = configuracoesLocais.find((item) => item.nome.toLowerCase() === nome.toLowerCase() || item.aliases?.some((alias) => alias.toLowerCase() === nome.toLowerCase()))
             return <View key={nome} style={styles.venueRow}>
@@ -341,11 +387,11 @@ export function ConfiguracoesScreen() {
                 <TouchableOpacity accessibilityLabel={`Mover ${nome} para cima`} disabled={indice === 0} onPress={() => moverLocal(nome, -1)} style={styles.orderButton}><Ionicons name="chevron-up" size={16} color={indice === 0 ? colors.border : colors.muted} /></TouchableOpacity>
                 <TouchableOpacity accessibilityLabel={`Mover ${nome} para baixo`} disabled={indice === locaisPoker.length - 1} onPress={() => moverLocal(nome, 1)} style={styles.orderButton}><Ionicons name="chevron-down" size={16} color={indice === locaisPoker.length - 1 ? colors.border : colors.muted} /></TouchableOpacity>
               </View>
-              <TouchableOpacity accessibilityRole="button" accessibilityLabel={`Editar local ${nome}`} style={styles.venueEditButton} onPress={() => { setLocalEditando({ nome, cor: config?.cor || '#475569', storage_path: config?.storage_path, aliases: config?.aliases }); setNomeLocalOriginal(nome); setFotoLocalSelecionada(null) }}><Ionicons name="create-outline" size={18} color={colors.primary} /></TouchableOpacity>
-              <TouchableOpacity accessibilityLabel={`Remover local ${nome}`} onPress={() => removerLocalPoker(nome)}><Ionicons name="close-circle" size={18} color={colors.muted} /></TouchableOpacity>
+              {podeGerenciarClubes && <TouchableOpacity accessibilityRole="button" accessibilityLabel={`Editar local ${nome}`} style={styles.venueEditButton} onPress={() => { setLocalEditando({ id: config?.id, nome, cor: config?.cor || '#475569', storage_path: config?.storage_path, aliases: config?.aliases }); setNomeLocalOriginal(nome); setFotoLocalSelecionada(null) }}><Ionicons name="create-outline" size={18} color={colors.primary} /></TouchableOpacity>}
+              {databaseProvider !== 'nhost' && <TouchableOpacity accessibilityLabel={`Remover local ${nome}`} onPress={() => removerLocalPoker(nome)}><Ionicons name="close-circle" size={18} color={colors.muted} /></TouchableOpacity>}
             </View>
           })}</View>
-          <View style={styles.addPokerRow}><TextInput value={novoLocalPoker} onChangeText={setNovoLocalPoker} placeholder="Nome do local" placeholderTextColor={colors.muted} style={[styles.input, { flex: 1 }]} onSubmitEditing={adicionarLocalPoker} /><TouchableOpacity accessibilityRole="button" accessibilityLabel="Adicionar local" style={styles.addPokerButton} onPress={adicionarLocalPoker}><Ionicons name="add" size={20} color="#fff" /></TouchableOpacity></View>
+          {podeGerenciarClubes && <View style={styles.addPokerRow}><TextInput value={novoLocalPoker} onChangeText={setNovoLocalPoker} placeholder="Nome do local" placeholderTextColor={colors.muted} style={[styles.input, { flex: 1 }]} onSubmitEditing={adicionarLocalPoker} /><TouchableOpacity accessibilityRole="button" accessibilityLabel="Adicionar local" style={styles.addPokerButton} onPress={adicionarLocalPoker}><Ionicons name="add" size={20} color="#fff" /></TouchableOpacity></View>}
         </View>
       </>}
 

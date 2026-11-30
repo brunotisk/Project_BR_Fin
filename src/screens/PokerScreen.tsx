@@ -59,6 +59,8 @@ import {
 import type { FormatoNegativoPoker, LocalPokerConfig, FotoPoker, MetadadoContagemFotoPoker } from '../services/planilhasService'
 import { CartaoCredito, LancamentoPoker } from '../types'
 import { PloCalculator } from '../components/PloCalculator'
+import { PokerQuiz } from '../components/PokerQuiz'
+import { PokerAgenda } from '../components/PokerAgenda'
 import { Toggle } from '../components/Toggle'
 
 const MESES_ABREVIADOS = ['jan', 'fev', 'mar', 'abr', 'mai', 'jun', 'jul', 'ago', 'set', 'out', 'nov', 'dez']
@@ -247,7 +249,7 @@ function formatarValorPokerCompacto(valor: number) {
 
 export function PokerScreen() {
   const desktop = useLayoutMode().modo === 'desktop'
-  const [visualizacaoSessoes, setVisualizacaoSessoes] = useState<'detalhado' | 'resumido' | 'graficos' | 'sessoes' | 'calc'>('resumido')
+  const [visualizacaoSessoes, setVisualizacaoSessoes] = useState<'detalhado' | 'resumido' | 'graficos' | 'sessoes' | 'calc' | 'quiz' | 'agenda'>('resumido')
   // No computador, o modo Detalhe mostra os locais de cada sessão lado a lado.
   const detalheDesktop = desktop && visualizacaoSessoes === 'detalhado'
   // Colunas de valores mais largas no computador, para a tabela não ficar espremida à direita.
@@ -1043,9 +1045,18 @@ export function PokerScreen() {
             <Ionicons name="calculator-outline" size={15} color={visualizacaoSessoes === 'calc' ? '#fff' : colors.primary} />
             <Text style={[styles.viewModeButtonText, visualizacaoSessoes === 'calc' && styles.viewModeButtonTextActive]}>Calculadora</Text>
           </TouchableOpacity>
+          <TouchableOpacity accessibilityRole="button" accessibilityState={{ selected: visualizacaoSessoes === 'quiz' }} onPress={() => setVisualizacaoSessoes('quiz')} style={[styles.viewModeButton, styles.viewModeTabButton, visualizacaoSessoes === 'quiz' && styles.viewModeButtonActive]}>
+            <Ionicons name="school-outline" size={15} color={visualizacaoSessoes === 'quiz' ? '#fff' : colors.primary} />
+            <Text style={[styles.viewModeButtonText, visualizacaoSessoes === 'quiz' && styles.viewModeButtonTextActive]}>Quiz</Text>
+          </TouchableOpacity>
+          <TouchableOpacity accessibilityRole="button" accessibilityState={{ selected: visualizacaoSessoes === 'agenda' }} onPress={() => setVisualizacaoSessoes('agenda')} style={[styles.viewModeButton, styles.viewModeTabButton, visualizacaoSessoes === 'agenda' && styles.viewModeButtonActive]}>
+            <Ionicons name="calendar-outline" size={15} color={visualizacaoSessoes === 'agenda' ? '#fff' : colors.primary} />
+            <Text style={[styles.viewModeButtonText, visualizacaoSessoes === 'agenda' && styles.viewModeButtonTextActive]}>Agenda</Text>
+          </TouchableOpacity>
         </View>
 
-        {(visualizacaoSessoes === 'resumido' || visualizacaoSessoes === 'detalhado') && <View style={styles.kpiRow}>
+        {/* Linha de KPIs só no modo Resumo (tirada do modo Detalhe a pedido do usuário). */}
+        {visualizacaoSessoes === 'resumido' && <View style={styles.kpiRow}>
           <View style={[styles.kpiCard, { borderLeftColor: '#0284C7' }]}>
             <Text style={styles.kpiLabel}>Buy-ins</Text>
             <Text numberOfLines={1} adjustsFontSizeToFit style={[styles.kpiValue, { color: '#0369A1' }]}>{formatValorKpi(totalSacadoGeral)}</Text>
@@ -1164,6 +1175,8 @@ export function PokerScreen() {
         </View>}
 
         {visualizacaoSessoes === 'calc' && <PloCalculator />}
+        {visualizacaoSessoes === 'quiz' && <PokerQuiz />}
+        {visualizacaoSessoes === 'agenda' && <PokerAgenda />}
 
         {/* Filtro por ano e mês base */}
         {(visualizacaoSessoes === 'resumido' || visualizacaoSessoes === 'detalhado') && <>

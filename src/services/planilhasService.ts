@@ -1,4 +1,5 @@
 import { supabase } from './supabase'
+import { databaseProvider } from './databaseProvider'
 import { manipulateAsync, SaveFormat } from 'expo-image-manipulator'
 import { CartaoControleItem, FechamentoMensal, LancamentoPoker } from '../types'
 
@@ -67,7 +68,8 @@ export type CashoutsPokerMap = Record<string, CashoutPorLocal>
 export type SessaoPoker = { id: string; mes_base: string; data_cartao: string; locais: string[]; criado_em?: string }
 export type FotoPoker = { id: string; usuario_id: string; mes_base: string; data_cartao: string; local: string; nome_arquivo: string; tipo_mime: string; storage_path: string; thumbnail_path?: string | null; criado_em: string; url?: string; thumbnailUrl: string }
 export type MetadadoContagemFotoPoker = Pick<FotoPoker, 'id' | 'mes_base' | 'data_cartao' | 'local'>
-export type LocalPokerConfig = { nome: string; cor: string; storage_path?: string; aliases?: string[]; fotoUrl?: string; aplica_taxa?: boolean; ordem_exibicao?: number }
+export type LocalPokerConfig = { id?: string; nome: string; cor: string; storage_path?: string; aliases?: string[]; fotoUrl?: string; aplica_taxa?: boolean; ordem_exibicao?: number }
+export const POKER_CLUB_MANAGER_EMAIL = 'bruno.ishikawa@gmail.com'
 
 export const CASHOUTS_INICIAIS: CashoutsPokerMap = {
   '31/out': {
@@ -1222,6 +1224,41 @@ export function carregarConfiguracoesLocaisPoker(): LocalPokerConfig[] {
 export async function sincronizarConfiguracoesLocaisPoker(): Promise<LocalPokerConfig[]> {
   const { data, error } = await supabase.auth.getUser()
   if (error || !data.user) return carregarConfiguracoesLocaisPoker()
+  if (databaseProvider === 'nhost') {
+    const campos = 'id, nome, cor, storage_path, aliases, aplica_taxa, ordem_exibicao'
+    const consultarClubes = () => (supabase as any).from('poker_clubes').select(campos).order('ordem_exibicao').order('nome')
+    let { data: clubes, error: erroClubes } = await consultarClubes()
+    if (erroClubes) throw erroClubes
+    if (!clubes?.length && data.user.email?.toLowerCase() === POKER_CLUB_MANAGER_EMAIL) {
+      const configsAntigas = data.user.user_metadata?.poker_locais_config
+      const iniciais = (Array.isArray(configsAntigas) ? configsAntigas : carregarConfiguracoesLocaisPoker()) as LocalPokerConfig[]
+      const seed = iniciais.map(({ nome, cor, storage_path, aliases, aplica_taxa, ordem_exibicao }) => ({
+        nome, cor, storage_path: storage_path || null, aliases: aliases || [],
+        aplica_taxa: aplica_taxa ?? true, ordem_exibicao: ordem_exibicao ?? 0
+      })).filter((item) => item.nome.trim())
+      if (seed.length) {
+        const { error: erroSeed } = await (supabase as any).from('poker_clubes').insert(seed)
+        if (erroSeed) {
+          const consultaAtualizada = await consultarClubes()
+          if (consultaAtualizada.error || !consultaAtualizada.data?.length) throw erroSeed
+          clubes = consultaAtualizada.data
+        } else {
+          const consultaAtualizada = await consultarClubes()
+          if (consultaAtualizada.error) throw consultaAtualizada.error
+          clubes = consultaAtualizada.data
+        }
+      }
+    }
+    if (!clubes?.length) return carregarConfiguracoesLocaisPoker()
+    const configs = (clubes || []) as LocalPokerConfig[]
+    setLocalItem(STORAGE_KEYS.LOCAIS_CONFIG, configs.map(({ fotoUrl: _fotoUrl, ...config }) => config))
+    salvarLocaisPoker(configs.map((config) => config.nome))
+    return Promise.all(configs.map(async (config) => {
+      if (!config.storage_path) return config
+      const { data: signed, error: signedError } = await supabase.storage.from('poker-fotos').createSignedUrl(config.storage_path, 3600)
+      return signedError || !signed ? config : { ...config, fotoUrl: signed.signedUrl }
+    }))
+  }
   const remotas = data.user.user_metadata?.poker_locais_config
   if (Array.isArray(remotas)) {
     const configs = remotas as LocalPokerConfig[]
@@ -1240,6 +1277,30 @@ export async function salvarConfiguracoesLocaisPoker(configs: LocalPokerConfig[]
   const ordenadas = configs.map((config, indice) => ({ ...config, aplica_taxa: config.aplica_taxa ?? true, ordem_exibicao: indice }))
   setLocalItem(STORAGE_KEYS.LOCAIS_CONFIG, ordenadas.map(({ fotoUrl: _fotoUrl, ...config }) => config))
   salvarLocaisPoker(ordenadas.map((config) => config.nome))
+  if (databaseProvider === 'nhost') {
+    const { data, error: erroUsuario } = await supabase.auth.getUser()
+    if (erroUsuario || !data.user) throw erroUsuario || new Error('Entre no app para editar o cadastro compartilhado de clubes.')
+    const tabela = (supabase as any).from('poker_clubes')
+    const { data: atuais, error: erroConsulta } = await tabela.select('id, nome')
+    if (erroConsulta) throw erroConsulta
+    const porNome = new Map<string, any>((atuais || []).map((item: any) => [item.nome.trim().toLowerCase(), item]))
+    for (const config of ordenadas) {
+      const existente = config.id ? atuais?.find((item: any) => item.id === config.id) : porNome.get(config.nome.trim().toLowerCase())
+      const valores = {
+        nome: config.nome,
+        cor: config.cor,
+        storage_path: config.storage_path || null,
+        aliases: config.aliases || [],
+        aplica_taxa: config.aplica_taxa ?? true,
+        ordem_exibicao: config.ordem_exibicao ?? 0
+      }
+      const resultado = existente
+        ? await tabela.update(valores).eq('id', existente.id)
+        : await tabela.insert(valores)
+      if (resultado.error) throw resultado.error
+    }
+    return
+  }
   const { data } = await supabase.auth.getUser()
   if (!data.user) return
   const { error } = await supabase.auth.updateUser({

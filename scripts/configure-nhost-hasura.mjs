@@ -62,6 +62,12 @@ try {
     name: row.table_name,
     columns: Array.isArray(row.columns) ? row.columns : row.columns.slice(1, -1).split(',')
   }))
+  const managerResult = await pool.query(
+    'select id::text as id from auth.users where lower(email) = lower($1) limit 2',
+    ['bruno.ishikawa@gmail.com']
+  )
+  if (managerResult.rows.length !== 1) throw new Error('A conta autorizada para gerenciar poker_clubes precisa existir uma única vez no Nhost.')
+  const clubManagerId = managerResult.rows[0].id
   const exported = await metadata('export_metadata', {})
   const currentSource = exported.sources?.find((item) => item.name === source)
   if (!currentSource) throw new Error('Não encontrei a source PostgreSQL `default` no metadata do Hasura.')
@@ -139,6 +145,10 @@ try {
 
   const sessionId = 'X-Hasura-User-Id'
   const ownerFilter = (table) => {
+    // Cadastro global de clubes/locais, compartilhado pelos usuários do app.
+    if (table.name === 'poker_clubes') return {}
+    // Agenda pública de torneios: leitura disponível para todos os usuários.
+    if (table.name === 'torneio_resumo' || table.name === 'torneio_detalhe') return {}
     if (table.name === 'profiles') return { id: { _eq: sessionId } }
     if (table.name === 'agendas') {
       return { _or: [
@@ -188,22 +198,33 @@ try {
     const filter = ownerFilter(table)
     if (!filter) throw new Error(`Sem regra de proprietário definida para public.${table.name}; não vou expor essa tabela.`)
     const columns = table.columns
+    const sharedClubCatalog = table.name === 'poker_clubes'
+    const managerFilter = { _and: [
+      { criado_por: { _eq: clubManagerId } },
+      { criado_por: { _eq: sessionId } }
+    ] }
 
     if (!(perms.select_permissions || []).some((item) => item.role === role)) {
       commands.push({ type: 'pg_create_select_permission', args: { source, table: tableRef, role, permission: { columns, filter, allow_aggregations: false } } })
     }
 
-    const readOnly = ['agenda_membros', 'agenda_convites'].includes(table.name)
+    const readOnly = ['agenda_membros', 'agenda_convites', 'torneio_resumo', 'torneio_detalhe'].includes(table.name)
     if (readOnly) continue
-    const insertCheck = filter
+    const insertCheck = sharedClubCatalog ? { criado_por: { _eq: clubManagerId } } : filter
+    const insertColumns = sharedClubCatalog ? columns.filter((column) => !['id', 'criado_por', 'criado_em', 'atualizado_em'].includes(column)) : columns
     if (!(perms.insert_permissions || []).some((item) => item.role === role)) {
-      commands.push({ type: 'pg_create_insert_permission', args: { source, table: tableRef, role, permission: { columns, check: insertCheck } } })
+      commands.push({ type: 'pg_create_insert_permission', args: { source, table: tableRef, role, permission: {
+        columns: insertColumns,
+        check: insertCheck,
+        ...(sharedClubCatalog ? { set: { criado_por: sessionId } } : {})
+      } } })
     }
+    const updateFilter = sharedClubCatalog ? managerFilter : filter
     if (!(perms.update_permissions || []).some((item) => item.role === role)) {
-      const updateColumns = columns.filter((column) => column !== 'id')
-      commands.push({ type: 'pg_create_update_permission', args: { source, table: tableRef, role, permission: { columns: updateColumns, filter, check: filter } } })
+      const updateColumns = columns.filter((column) => column !== 'id' && (!sharedClubCatalog || !['criado_por', 'criado_em'].includes(column)))
+      commands.push({ type: 'pg_create_update_permission', args: { source, table: tableRef, role, permission: { columns: updateColumns, filter: updateFilter, check: updateFilter } } })
     }
-    if (!(perms.delete_permissions || []).some((item) => item.role === role)) {
+    if (table.name !== 'poker_clubes' && !(perms.delete_permissions || []).some((item) => item.role === role)) {
       commands.push({ type: 'pg_create_delete_permission', args: { source, table: tableRef, role, permission: { filter } } })
     }
   }

@@ -65,6 +65,12 @@ npm run nhost:rpc-schema
 npm run nhost:metadata
 ```
 
+Para instalações Nhost já existentes, aplique migrations incrementais em
+`nhost/migrations` pelo SQL Editor/conexão PostgreSQL e depois execute
+`npm run nhost:metadata` para rastrear as tabelas novas no Hasura. A migration
+`003_poker_clubes.sql` centraliza o cadastro de clubes usado nas configurações
+do Poker e na gravação dos torneios.
+
 `ADM_SECRET_HASURA_NHOST` é usado apenas pelos scripts administrativos e nunca deve ter o prefixo `EXPO_PUBLIC_`.
 O adaptador de compatibilidade traduz consultas, RPCs, autenticação e storage para Nhost. Para voltar ao Supabase,
 defina `EXPO_PUBLIC_DATABASE_PROVIDER=supabase` e reinicie o Expo.
