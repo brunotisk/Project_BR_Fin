@@ -17,6 +17,7 @@ import { FechamentoScreen } from '../screens/FechamentoScreen'
 import { CartoesControleScreen } from '../screens/CartoesControleScreen'
 import { CartoesScreen } from '../screens/CartoesScreen'
 import { PokerScreen } from '../screens/PokerScreen'
+import { TorneioDetalheScreen } from '../screens/TorneioDetalheScreen'
 import { colors } from '../theme'
 
 export type RootStackParamList = {
@@ -35,6 +36,7 @@ export type RootStackParamList = {
   CartoesControle: undefined
   LimitesCartoes: undefined
   Poker: undefined
+  DetalheTorneio: { torneioId: number }
   NovoItem: { tipo: 'tarefa' | 'compromisso'; data?: string; horario?: string; horarioFim?: string; agendaId?: string; mostrarNaAgenda?: boolean } | undefined
 }
 
@@ -100,6 +102,11 @@ export function AppNavigator() {
             name="Poker"
             component={PokerScreen}
             options={{ title: 'Poker' }}
+          />
+          <Stack.Screen
+            name="DetalheTorneio"
+            component={TorneioDetalheScreen}
+            options={{ title: 'Detalhes do torneio' }}
           />
           <Stack.Screen
             name="NovoCartao"

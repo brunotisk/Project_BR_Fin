@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useState } from 'react'
+import { useNavigation } from '@react-navigation/native'
 import { ActivityIndicator, Linking, Modal, Share, Text, TextInput, TouchableOpacity, View } from 'react-native'
 import { Ionicons } from '@expo/vector-icons'
 import { supabase } from '../services/supabase'
@@ -6,7 +7,7 @@ import { databaseProvider } from '../services/databaseProvider'
 import { useLayoutMode } from '../services/LayoutModeProvider'
 import { colors } from '../theme'
 
-type ClubeAgenda = { id: string; nome: string }
+type ClubeAgenda = { id: string; nome: string; cor?: string | null }
 type TorneioAgenda = {
   id: number
   nome: string
@@ -16,6 +17,7 @@ type TorneioAgenda = {
   garantido?: number | string | null
   buyin_total?: number | string | null
   clube_nome: string
+  clube_cor?: string | null
   buyin_valor?: number | string | null
   buyin_promo_valor?: number | string | null
   addon_valor?: number | string | null
@@ -61,6 +63,12 @@ function corComOpacidade(cor: string, opacidade: number) {
   return `rgba(${vermelho}, ${verde}, ${azul}, ${opacidade})`
 }
 
+function corDoClube(nome: string, corConfigurada?: string | null) {
+  if (corConfigurada && /^#[\da-fA-F]{6}$/.test(corConfigurada)) return corConfigurada
+  const nomeNormalizado = nome.toLowerCase()
+  return nomeNormalizado.includes('monte') ? '#D8A83E' : nomeNormalizado.includes('h2') ? '#9A70BD' : colors.primary
+}
+
 function escaparSvg(valor: string) {
   return valor.replace(/[&<>"']/g, (caractere) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&apos;' })[caractere] || caractere)
 }
@@ -81,6 +89,7 @@ function textoDoDia(grupo: { rotulo: string; torneios: TorneioAgenda[] }) {
 }
 
 export function PokerAgenda() {
+  const navigation = useNavigation<any>()
   const { modo } = useLayoutMode()
   const desktop = modo === 'desktop'
   const [clubes, setClubes] = useState<ClubeAgenda[]>([])
@@ -99,7 +108,7 @@ export function PokerAgenda() {
     if (databaseProvider !== 'nhost') {
       throw new Error('A agenda de torneios está conectada ao banco NHOST_FIN nesta versão do app.')
     }
-    const { data, error } = await (supabase as any).from('poker_clubes').select('id, nome').order('nome')
+    const { data, error } = await (supabase as any).from('poker_clubes').select('id, nome, cor').order('nome')
     if (error) throw error
     setClubes((data || []) as ClubeAgenda[])
   }, [])
@@ -110,7 +119,7 @@ export function PokerAgenda() {
     }
     let consulta = (supabase as any)
       .from('torneio_resumo')
-      .select('id, nome, data, hora_inicio, hora_late, garantido, buyin_total, poker_clubes(nome), torneio_detalhe(buyin_promo_valor, buyin_valor, addon_valor, taxa_valor, bonus_chip_valor)')
+      .select('*, poker_clubes(nome, cor), torneio_detalhe(*)')
       .gte('data', inicio)
       .lte('data', fim)
       .order('data')
@@ -122,7 +131,7 @@ export function PokerAgenda() {
       const clube = relacaoUnica(row.poker_clubes)
       const detalhe = relacaoUnica(row.torneio_detalhe) || {}
       const buyinTotal = row.buyin_total ?? ((Number(detalhe.buyin_valor) || 0) + (Number(detalhe.addon_valor) || 0) || null)
-      return { ...row, ...detalhe, buyin_total: buyinTotal, clube_nome: clube?.nome || 'Clube' } as TorneioAgenda
+      return { ...row, ...detalhe, buyin_total: buyinTotal, clube_nome: clube?.nome || 'Clube', clube_cor: clube?.cor || null } as TorneioAgenda
     })
     setTorneios(normalizados)
   }, [])
@@ -218,7 +227,7 @@ export function PokerAgenda() {
     setStatusAcao('Gerando imagem…')
     try {
       const largura = 1200
-      const colunas = [160, 350, 330, 360]
+      const colunas = [216, 431, 283, 270]
       const topo = 92
       const alturaCartao = 148
       const altura = topo + grupo.torneios.length * alturaCartao + 28
@@ -226,11 +235,11 @@ export function PokerAgenda() {
       const linhas = grupo.torneios.map((torneio, indice) => {
         const y = topo + indice * alturaCartao
         const clube = torneio.clube_nome.toLowerCase()
-        const cor = clube.includes('monte') ? '#D8A83E' : clube.includes('h2') ? '#9A70BD' : '#173F35'
+        const cor = corDoClube(clube, torneio.clube_cor)
         const texto = (x: number, ty: number, conteudo: string, tamanho = 17, peso = 500, fill = '#39443F') => `<text x="${x}" y="${ty}" font-family="Arial,sans-serif" font-size="${tamanho}" font-weight="${peso}" fill="${fill}">${escaparSvg(conteudo)}</text>`
         const box = `<rect x="0.5" y="${y + 0.5}" width="1199" height="137" rx="12" fill="#fff" stroke="#DCE3DE"/><path d="M6 ${y + 1}v136" stroke="${cor}" stroke-width="6"/>`
         const grid = [1, 2, 3].map((n) => `<path d="M${acumuladas[n]} ${y + 1}v136" stroke="#E3E8E4"/>`).join('')
-        const gtd = texto(80, y + 64, garantidoCurto(torneio.garantido), 29, 700, '#B8860B')
+        const gtd = texto(108, y + 64, garantidoCurto(torneio.garantido), 29, 700, '#000000')
         const nome = torneio.nome.length > 36 ? `${torneio.nome.slice(0, 35)}…` : torneio.nome
         const clubeLabel = torneio.clube_nome.length > 36 ? `${torneio.clube_nome.slice(0, 35)}…` : torneio.clube_nome
         const info = [
@@ -240,7 +249,8 @@ export function PokerAgenda() {
           torneio.bonus_chip_valor != null ? `Bônus chip: ${moeda(torneio.bonus_chip_valor)}` : ''
         ].filter(Boolean)
         const custos = info.map((linha, i) => texto(acumuladas[2] + 18, y + 34 + i * 25, linha, 15, 500)).join('')
-        return `${box}${grid}<rect x="7" y="${y + 1}" width="153" height="136" fill="#F3F6F3"/>${gtd}${texto(acumuladas[1] + 20, y + 37, nome, 20, 700, '#202923')}${texto(acumuladas[1] + 20, y + 68, clubeLabel, 15, 600, cor)}${texto(acumuladas[1] + 20, y + 98, `Início: ${horaCurta(torneio.hora_inicio)}`, 15)}${custos}${texto(acumuladas[3] + 18, y + 46, 'BUY-IN + ADD-ON', 13, 700)}${texto(acumuladas[3] + 18, y + 75, moeda(torneio.buyin_total), 21, 700, '#B8860B')}${texto(acumuladas[3] + 18, y + 113, `Late até: ${horaCurta(torneio.hora_late)}`, 16, 700, '#202923')}`
+        const blocoClube = `<rect x="${acumuladas[1] + 8}" y="${y + 8}" width="${colunas[1] - 16}" height="120" rx="10" fill="${corComOpacidade(cor, 0.18)}" stroke="${corComOpacidade(cor, 0.85)}"/>`
+        return `${box}${grid}<rect x="7" y="${y + 1}" width="${colunas[0] - 7}" height="136" fill="#F3F6F3"/>${blocoClube}${gtd}${texto(acumuladas[1] + 20, y + 37, nome, 18, 700, '#202923')}${texto(acumuladas[1] + 20, y + 68, clubeLabel, 14, 600, cor)}${texto(acumuladas[1] + 20, y + 98, `Início: ${horaCurta(torneio.hora_inicio)}`, 14)}${custos}${texto(acumuladas[3] + 18, y + 46, 'BUY-IN + ADD-ON', 13, 700)}${texto(acumuladas[3] + 18, y + 75, moeda(torneio.buyin_total), 21, 700, '#000000')}${texto(acumuladas[3] + 18, y + 113, `Late até: ${horaCurta(torneio.hora_late)}`, 16, 700, '#202923')}`
       }).join('')
       const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="${largura}" height="${altura}" viewBox="0 0 ${largura} ${altura}"><rect width="100%" height="100%" fill="#F5F7F5"/><text x="12" y="36" font-family="Arial,sans-serif" font-size="24" font-weight="700" fill="#173F35">AGENDA DE TORNEIOS</text><text x="12" y="67" font-family="Arial,sans-serif" font-size="17" font-weight="700" fill="#606C65">${escaparSvg(grupo.rotulo.toLocaleUpperCase('pt-BR'))}</text>${linhas}</svg>`
       const imagem = new Image()
@@ -316,15 +326,17 @@ export function PokerAgenda() {
           <View style={styles.cards}>
             {grupo.torneios.map((torneio) => {
               const nome = torneio.clube_nome.toLowerCase()
-              const cor = nome.includes('monte') ? '#D8A83E' : nome.includes('h2') ? '#9A70BD' : colors.primary
-              return <View key={torneio.id} style={[styles.card, { borderLeftColor: cor }, desktop && styles.cardDesktop]}>
+              const cor = corDoClube(nome, torneio.clube_cor)
+              return <TouchableOpacity key={torneio.id} accessibilityRole="button" accessibilityLabel={`Abrir detalhes de ${torneio.nome}`} onPress={() => navigation.navigate('DetalheTorneio', { torneioId: torneio.id })} style={[styles.card, { borderLeftColor: cor }, desktop && styles.cardDesktop]}>
                 <View style={[styles.cardColumn, desktop && styles.desktopCardPadding, styles.guaranteeColumn, desktop && styles.cardDesktopColumn, desktop && styles.guaranteeDesktopColumn]}>
                   <Text style={styles.guaranteeLabel}>Garantido</Text><Text numberOfLines={1} adjustsFontSizeToFit style={[styles.guaranteeValue, desktop && styles.guaranteeDesktopText]}>{garantidoCurto(torneio.garantido)}</Text>
                 </View>
                 <View style={[styles.cardColumn, desktop && styles.desktopCardPadding, styles.tournamentColumn, desktop && styles.cardDesktopColumn, desktop && styles.tournamentDesktopColumn]}>
-                  <Text numberOfLines={2} style={[styles.tournamentName, desktop && styles.tournamentDesktopName]}>{torneio.nome}</Text>
-                  <Text style={[styles.clubTag, { color: cor, borderColor: corComOpacidade(cor, 0.5), backgroundColor: corComOpacidade(cor, 0.07) }]}>{torneio.clube_nome}</Text>
-                  <Text style={[styles.startTime, desktop && styles.desktopSecondaryText]}>Início: {horaCurta(torneio.hora_inicio)}</Text>
+                  <View style={[styles.tournamentInfoBox, { backgroundColor: corComOpacidade(cor, 0.18), borderColor: corComOpacidade(cor, 0.85) }]}>
+                    <Text numberOfLines={2} adjustsFontSizeToFit minimumFontScale={0.8} style={[styles.tournamentName, desktop && styles.tournamentDesktopName]}>{torneio.nome}</Text>
+                    <Text style={[styles.clubTag, { color: cor, borderColor: corComOpacidade(cor, 0.9), backgroundColor: corComOpacidade(cor, 0.18) }]}>{torneio.clube_nome}</Text>
+                    <Text style={[styles.startTime, desktop && styles.desktopSecondaryText]}>Início: {horaCurta(torneio.hora_inicio)}</Text>
+                  </View>
                 </View>
                 <View style={[styles.cardColumn, desktop && styles.desktopCardPadding, styles.costColumn, desktop && styles.cardDesktopColumn, desktop && styles.costDesktopColumn]}>
                   {torneio.buyin_valor !== null && torneio.buyin_valor !== undefined && <View style={styles.infoRow}><Text style={styles.infoLabel}>{torneio.buyin_promo_valor !== null && torneio.buyin_promo_valor !== undefined ? `Buy-in (Promo. ${moeda(torneio.buyin_promo_valor)})` : 'Buy-in'}</Text><Text style={styles.infoValue}>{moeda(torneio.buyin_valor)}</Text></View>}
@@ -336,7 +348,7 @@ export function PokerAgenda() {
                   <View style={styles.totalRow}><Text style={styles.totalLabel}>Buy-in + Add-on</Text><Text style={styles.totalValue}>{moeda(torneio.buyin_total)}</Text></View>
                   <View style={styles.lateRow}><Text style={styles.lateLabel}>Late até</Text><Text style={styles.lateValue}>{horaCurta(torneio.hora_late)}</Text></View>
                 </View>
-              </View>
+              </TouchableOpacity>
             })}
           </View>
         </View>)
@@ -402,28 +414,29 @@ const styles = {
   cardColumn: { minWidth: 0, paddingHorizontal: 13, paddingVertical: 11, gap: 6 } as const,
   cardDesktopColumn: { justifyContent: 'center', borderLeftWidth: 1, borderLeftColor: colors.border } as const,
   guaranteeColumn: { backgroundColor: '#F3F6F3' },
-  guaranteeDesktopColumn: { flex: 0.85, alignItems: 'center' } as const,
+  guaranteeDesktopColumn: { flex: 0.8, alignItems: 'center' } as const,
   desktopCardPadding: { paddingHorizontal: 20, paddingVertical: 16 } as const,
   guaranteeDesktopText: { fontSize: 38 } as const,
   guaranteeLabel: { color: colors.muted, fontSize: 9, fontWeight: '800' as const, letterSpacing: 0.8, textTransform: 'uppercase' as const },
-  guaranteeValue: { color: '#B8860B', fontSize: 21, fontWeight: '800' as const },
+  guaranteeValue: { color: '#000000', fontSize: 21, fontWeight: '800' as const },
   tournamentColumn: { gap: 5 },
-  tournamentDesktopColumn: { flex: 1.45 } as const,
-  tournamentDesktopName: { fontSize: 17, lineHeight: 21 } as const,
+  tournamentDesktopColumn: { flex: 1.6 } as const,
+  tournamentInfoBox: { flex: 1, minHeight: 76, justifyContent: 'center', gap: 5, padding: 10, borderWidth: 1, borderRadius: 10 } as const,
+  tournamentDesktopName: { fontSize: 16, lineHeight: 19 } as const,
   tournamentName: { color: colors.text, fontSize: 14, lineHeight: 18, fontWeight: '800' as const },
   clubTag: { alignSelf: 'flex-start', borderWidth: 1, borderRadius: 20, paddingHorizontal: 8, paddingVertical: 3, fontSize: 10, fontWeight: '700' as const, overflow: 'hidden' as const },
   startTime: { color: colors.muted, fontSize: 11 },
   desktopSecondaryText: { fontSize: 14 } as const,
   costColumn: { gap: 4 },
-  costDesktopColumn: { flex: 1.25 } as const,
+  costDesktopColumn: { flex: 1.05 } as const,
   infoRow: { flexDirection: 'row', alignItems: 'baseline', justifyContent: 'space-between', gap: 8 } as const,
   infoLabel: { flex: 1, color: colors.muted, fontSize: 10 },
   infoValue: { color: colors.text, fontSize: 11, fontWeight: '700' as const },
   totalColumn: { gap: 8 },
-  totalDesktopColumn: { flex: 1.3 } as const,
+  totalDesktopColumn: { flex: 1 } as const,
   totalRow: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'baseline', gap: 8 } as const,
   totalLabel: { color: colors.muted, fontSize: 9, fontWeight: '800' as const, textTransform: 'uppercase' as const },
-  totalValue: { color: '#B8860B', fontSize: 16, fontWeight: '800' as const },
+  totalValue: { color: '#000000', fontSize: 16, fontWeight: '800' as const },
   lateRow: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', gap: 8, paddingHorizontal: 8, paddingVertical: 5, borderRadius: 7, backgroundColor: '#F5EDDF' } as const,
   lateLabel: { color: colors.muted, fontSize: 9, fontWeight: '800' as const, textTransform: 'uppercase' as const },
   lateValue: { color: colors.text, fontSize: 13, fontWeight: '800' as const },
