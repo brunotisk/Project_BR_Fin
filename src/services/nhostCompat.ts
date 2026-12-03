@@ -46,14 +46,23 @@ function splitSelect(input: string): string[] {
   return parts.filter(Boolean)
 }
 
-function parseSelect(input: string): string {
-  return splitSelect(input).map((part) => {
-    if (part === '*') return '*'
+// Converte um select do PostgREST em seleção GraphQL. Cada `*` é expandido com as
+// colunas do tipo em que aparece: `torneio_detalhe(*)` usa as colunas de
+// torneio_detalhe, não as da tabela raiz da consulta.
+async function buildSelection(input: string, typeName: string | null, owner: NhostCompatClient): Promise<string> {
+  const parts = await Promise.all(splitSelect(input).map(async (part) => {
+    if (part === '*') {
+      if (!typeName) throw new Error('Não consegui identificar a tabela para expandir "*".')
+      return (await owner.scalarFields(typeName)).join(' ')
+    }
     const relation = part.match(/^([_A-Za-z][_0-9A-Za-z]*)(?:\s*\((.*)\))?$/s)
     if (!relation) throw new Error(`Seleção Supabase não suportada no Nhost: ${part}`)
     const name = graphQLName(relation[1])
-    return relation[2] === undefined ? name : `${name} { ${parseSelect(relation[2])} }`
-  }).join(' ')
+    if (relation[2] === undefined) return name
+    const childType = relation[2].includes('*') && typeName ? await owner.relationType(typeName, name) : null
+    return `${name} { ${await buildSelection(relation[2], childType, owner)} }`
+  }))
+  return parts.join(' ')
 }
 
 function parsePostgrestValue(value: unknown) {
@@ -129,12 +138,6 @@ class NhostQuery implements PromiseLike<any> {
     return `where: ${graphQLValue(fields.length === 1 ? fields[0] : { _and: fields })}`
   }
 
-  private async selection(fields: string) {
-    if (!fields.includes('*')) return fields
-    const scalarFields = await this.owner.scalarFields(this.table)
-    return fields.replaceAll('*', scalarFields.join(' '))
-  }
-
   private async execute() {
     try {
       const table = graphQLName(this.table)
@@ -146,7 +149,7 @@ class NhostQuery implements PromiseLike<any> {
       const offset = this.rowOffset === undefined ? '' : `offset: ${this.rowOffset} `
       const args = [where, order, limit, offset].filter(Boolean).join(', ')
       const requested = this.selectText
-        ? await this.selection(parseSelect(this.selectText))
+        ? await buildSelection(this.selectText, table, this.owner)
         : this.action === 'select' ? 'id' : null
       const returningSelection = requested ? ` returning { ${requested} }` : ''
       let query: string
@@ -197,6 +200,7 @@ class NhostQuery implements PromiseLike<any> {
 
 export class NhostCompatClient {
   private introspection = new Map<string, string[]>()
+  private typeFieldsCache = new Map<string, { name: string; kind: string; typeName: string }[]>()
   private constraints = new Map<string, string[]>()
 
   readonly auth: any
@@ -274,20 +278,39 @@ export class NhostCompatClient {
     }
   }
 
+  private async typeFields(typeName: string): Promise<{ name: string; kind: string; typeName: string }[]> {
+    const cached = this.typeFieldsCache.get(typeName)
+    if (cached) return cached
+    // Quatro níveis de ofType cobrem relações em array: [tipo!]!
+    const root = await this.request(`query { __type(name: "${graphQLName(typeName)}") { fields { name type { kind name ofType { kind name ofType { kind name ofType { kind name } } } } } } }`)
+    if (root.error) throw new Error(root.error.message)
+    const fields = (root.data?.__type?.fields || []).map((field: any) => {
+      let type = field.type
+      while (type?.ofType) type = type.ofType
+      return { name: field.name, kind: type?.kind, typeName: type?.name }
+    })
+    this.typeFieldsCache.set(typeName, fields)
+    return fields
+  }
+
   async scalarFields(table: string) {
     const cached = this.introspection.get(table)
     if (cached) return cached
-    const root = await this.request(`query { __type(name: "${graphQLName(table)}") { fields { name type { kind name ofType { kind name ofType { kind name } } } } } }`)
-    if (root.error) throw new Error(root.error.message)
-    const fields = root.data?.__type?.fields || []
-    const scalar = fields.filter((field: any) => {
-      let type = field.type
-      while (type?.ofType) type = type.ofType
-      return type?.kind === 'SCALAR' || type?.kind === 'ENUM'
-    }).map((field: any) => graphQLName(field.name))
+    const fields = await this.typeFields(table)
+    const scalar = fields
+      .filter((field) => field.kind === 'SCALAR' || field.kind === 'ENUM')
+      .map((field) => graphQLName(field.name))
     if (!scalar.length) throw new Error(`Não encontrei colunas GraphQL para public.${table}.`)
     this.introspection.set(table, scalar)
     return scalar
+  }
+
+  async relationType(parentType: string, relation: string) {
+    const field = (await this.typeFields(parentType)).find((item) => item.name === relation)
+    if (!field || field.kind !== 'OBJECT' || !field.typeName) {
+      throw new Error(`Não encontrei a relação ${relation} em ${parentType} no Nhost.`)
+    }
+    return graphQLName(field.typeName)
   }
 
   async conflictConstraint(table: string, columns: string | null) {

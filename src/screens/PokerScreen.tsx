@@ -60,7 +60,7 @@ import type { FormatoNegativoPoker, LocalPokerConfig, FotoPoker, MetadadoContage
 import { CartaoCredito, LancamentoPoker } from '../types'
 import { PloCalculator } from '../components/PloCalculator'
 import { PokerQuiz } from '../components/PokerQuiz'
-import { PokerAgenda } from '../components/PokerAgenda'
+import { PokerAgenda, consumirRetornoDaAgenda } from '../components/PokerAgenda'
 import { Toggle } from '../components/Toggle'
 
 const MESES_ABREVIADOS = ['jan', 'fev', 'mar', 'abr', 'mai', 'jun', 'jul', 'ago', 'set', 'out', 'nov', 'dez']
@@ -249,9 +249,11 @@ function formatarValorPokerCompacto(valor: number) {
 
 export function PokerScreen() {
   const desktop = useLayoutMode().modo === 'desktop'
-  const [visualizacaoSessoes, setVisualizacaoSessoes] = useState<'detalhado' | 'resumido' | 'graficos' | 'sessoes' | 'calc' | 'quiz' | 'agenda'>('resumido')
-  // No computador, o modo Detalhe mostra os locais de cada sessão lado a lado.
-  const detalheDesktop = desktop && visualizacaoSessoes === 'detalhado'
+  const [visualizacaoSessoes, setVisualizacaoSessoes] = useState<'resumido' | 'graficos' | 'sessoes' | 'calc' | 'quiz' | 'agenda'>('resumido')
+  // Aba única de sessões: cada dia abre (detalhe) ou fecha (resumo). Sem escolha manual, dia aberto começa expandido e dia travado começa recolhido.
+  const [diasExpandidos, setDiasExpandidos] = useState<Record<string, boolean>>({})
+  // No computador, o dia expandido mostra os locais de cada sessão lado a lado.
+  const detalheDesktop = desktop
   // Colunas de valores mais largas no computador, para a tabela não ficar espremida à direita.
   const colBuyIn = detalheDesktop ? 150 : 82
   const colTaxa = detalheDesktop ? 120 : 76
@@ -369,7 +371,8 @@ export function PokerScreen() {
 
   useFocusEffect(
     useCallback(() => {
-      setVisualizacaoSessoes('resumido')
+      // Ao voltar do detalhe de um torneio, mantém a aba Agenda (e seus filtros) aberta.
+      if (!consumirRetornoDaAgenda()) setVisualizacaoSessoes('resumido')
       carregar()
     }, [carregar])
   )
@@ -1023,19 +1026,15 @@ export function PokerScreen() {
             <Text style={styles.title}>Poker</Text>
             <Text style={styles.subtitle}>Controle de resultados e sessões</Text>
           </View>
-          {visualizacaoSessoes === 'detalhado' && <TouchableOpacity accessibilityRole="button" accessibilityLabel="Adicionar lançamentos" onPress={abrirNovaSessao} style={styles.viewModeButton}>
+          {visualizacaoSessoes === 'resumido' && <TouchableOpacity accessibilityRole="button" accessibilityLabel="Adicionar lançamentos" onPress={abrirNovaSessao} style={styles.viewModeButton}>
             <Ionicons name="add-circle-outline" size={15} color={colors.primary} />
             <Text style={styles.viewModeButtonText}>Add. lançamentos</Text>
           </TouchableOpacity>}
         </View>
         <View style={styles.viewModeSwitch}>
           <TouchableOpacity accessibilityRole="button" accessibilityState={{ selected: visualizacaoSessoes === 'resumido' }} onPress={() => setVisualizacaoSessoes('resumido')} style={[styles.viewModeButton, styles.viewModeTabButton, visualizacaoSessoes === 'resumido' && styles.viewModeButtonActive]}>
-            <Ionicons name="grid-outline" size={15} color={visualizacaoSessoes === 'resumido' ? '#fff' : colors.primary} />
-            <Text style={[styles.viewModeButtonText, visualizacaoSessoes === 'resumido' && styles.viewModeButtonTextActive]}>Resumo</Text>
-          </TouchableOpacity>
-          <TouchableOpacity accessibilityRole="button" accessibilityState={{ selected: visualizacaoSessoes === 'detalhado' }} onPress={() => setVisualizacaoSessoes('detalhado')} style={[styles.viewModeButton, styles.viewModeTabButton, visualizacaoSessoes === 'detalhado' && styles.viewModeButtonActive]}>
-            <Ionicons name="list-outline" size={15} color={visualizacaoSessoes === 'detalhado' ? '#fff' : colors.primary} />
-            <Text style={[styles.viewModeButtonText, visualizacaoSessoes === 'detalhado' && styles.viewModeButtonTextActive]}>Detalhe</Text>
+            <Ionicons name="list-outline" size={15} color={visualizacaoSessoes === 'resumido' ? '#fff' : colors.primary} />
+            <Text style={[styles.viewModeButtonText, visualizacaoSessoes === 'resumido' && styles.viewModeButtonTextActive]}>Sessões</Text>
           </TouchableOpacity>
           <TouchableOpacity accessibilityRole="button" accessibilityState={{ selected: visualizacaoSessoes === 'graficos' }} onPress={() => setVisualizacaoSessoes('graficos')} style={[styles.viewModeButton, styles.viewModeTabButton, visualizacaoSessoes === 'graficos' && styles.viewModeButtonActive]}>
             <Ionicons name="stats-chart-outline" size={15} color={visualizacaoSessoes === 'graficos' ? '#fff' : colors.primary} />
@@ -1055,7 +1054,7 @@ export function PokerScreen() {
           </TouchableOpacity>
         </View>
 
-        {/* Linha de KPIs só no modo Resumo (tirada do modo Detalhe a pedido do usuário). */}
+        {/* Linha de KPIs da aba Sessões. */}
         {visualizacaoSessoes === 'resumido' && <View style={styles.kpiRow}>
           <View style={[styles.kpiCard, { borderLeftColor: '#0284C7' }]}>
             <Text style={styles.kpiLabel}>Buy-ins</Text>
@@ -1179,7 +1178,7 @@ export function PokerScreen() {
         {visualizacaoSessoes === 'agenda' && <PokerAgenda />}
 
         {/* Filtro por ano e mês base */}
-        {(visualizacaoSessoes === 'resumido' || visualizacaoSessoes === 'detalhado') && <>
+        {visualizacaoSessoes === 'resumido' && <>
         <View style={styles.filtrosRow}>
           <Text style={styles.inputLabel}>Mês da sessão</Text>
           <TouchableOpacity style={styles.filterMonthButton} onPress={() => setFiltroMesAberto((aberto) => !aberto)}>
@@ -1198,9 +1197,9 @@ export function PokerScreen() {
         {/* ======================================================== */}
         {/* SESSÕES POR DIA COM BOX DE RESUMO NO TOPO DA SESSÃO */}
         {/* ======================================================== */}
-        {/* No computador, o modo Resumo mostra as sessões em duas colunas. */}
+        {/* No computador, os dias recolhidos ficam em duas colunas e o dia expandido ocupa a largura toda. */}
         <View style={desktop && visualizacaoSessoes === 'resumido' ? styles.desktopGrid : undefined}>
-        {(visualizacaoSessoes === 'resumido' || visualizacaoSessoes === 'detalhado') && sessoesAgrupadas.map((sessao) => {
+        {visualizacaoSessoes === 'resumido' && sessoesAgrupadas.map((sessao) => {
           const { data: dataSessao, mesBase: mesBaseSessao, itens } = sessao
           const buyInSessao = itens.reduce((s, it) => s + (Number(it.valor) || 0), 0)
           const taxaSessao = itens.reduce((s, it) => s + (Number(it.taxa) || 0), 0)
@@ -1213,8 +1212,12 @@ export function PokerScreen() {
             .map((local) => ({ local, valor: chavesCashoutLocais.filter((nome) => nomeLocalCanonico(nome, configuracoesLocais) === local).reduce((total, nome) => total + (Number(cashoutsDoDia[nome]) || 0), 0) }))
             .filter(({ valor }) => valor > 0)
           const diaTravado = Boolean(diasBloqueados[dataSessao])
-          const resumoFechado = diaTravado && visualizacaoSessoes === 'resumido'
-          const detalhadoFechado = diaTravado && visualizacaoSessoes === 'detalhado'
+          const chaveDia = `${mesBaseSessao}|${dataSessao}`
+          const diaExpandido = diasExpandidos[chaveDia] ?? !diaTravado
+          const modoDia: 'resumido' | 'detalhado' = diaExpandido ? 'detalhado' : 'resumido'
+          const alternarExpansaoDia = () => setDiasExpandidos((atuais) => ({ ...atuais, [chaveDia]: !diaExpandido }))
+          const resumoFechado = diaTravado && modoDia === 'resumido'
+          const detalhadoFechado = diaTravado && modoDia === 'detalhado'
           const corNetSessao = netSessao >= 0 ? '#15803D' : '#DC2626'
           const locaisPresentes = new Set(sessao.locais.map((local) => nomeLocalCanonico(local, configuracoesLocais)))
           const locaisDisponiveis = locaisCadastrados.filter((local) => !locaisPresentes.has(nomeLocalCanonico(local, configuracoesLocais)))
@@ -1222,15 +1225,21 @@ export function PokerScreen() {
           const locaisSessaoVisiveis = ordenarLocaisPorCadastro(sessao.locais.map((local) => nomeLocalCanonico(local, configuracoesLocais)), configuracoesLocais)
 
           return (
-            <View key={`${mesBaseSessao}|${dataSessao}`} style={[styles.sessaoCard, diaTravado ? styles.sessaoCardFechada : styles.sessaoCardAberta, desktop && visualizacaoSessoes === 'resumido' && styles.desktopGridItem]}>
+            <View key={`${mesBaseSessao}|${dataSessao}`} style={[styles.sessaoCard, diaTravado ? styles.sessaoCardFechada : styles.sessaoCardAberta, desktop && (diaExpandido ? { width: '100%' } : styles.desktopGridItem)]}>
               {/* CABEÇALHO DO DIA */}
               <View style={[styles.sessaoTopBar, diaTravado ? styles.sessaoTopBarFechada : styles.sessaoTopBarAberta, resumoFechado && styles.sessaoTopBarResumoFechado, detalhadoFechado && styles.sessaoTopBarDetalhadoFechado]}>
-                <View style={resumoFechado ? styles.sessaoDiaResumoFechado : detalhadoFechado ? styles.sessaoDiaDetalhadoFechado : { flex: 1, minWidth: 100, gap: 5 }}>
+                <TouchableOpacity
+                  accessibilityRole="button"
+                  accessibilityState={{ expanded: diaExpandido }}
+                  accessibilityLabel={`${diaExpandido ? 'Recolher' : 'Expandir'} dia ${formatarDataPoker(dataSessao, mesBaseSessao)}`}
+                  onPress={alternarExpansaoDia}
+                  style={resumoFechado ? styles.sessaoDiaResumoFechado : detalhadoFechado ? styles.sessaoDiaDetalhadoFechado : { flex: 1, minWidth: 100, gap: 5 }}
+                >
                   <Text numberOfLines={1} style={[styles.sessaoDiaTexto, diaTravado && styles.sessaoDiaTextoFechada]}>{formatarDataPoker(dataSessao, mesBaseSessao)}</Text>
                   <Text style={styles.sessaoEntradasBadge}>
                     {itens.length} {itens.length === 1 ? 'lançamento' : 'lançamentos'}
                   </Text>
-                </View>
+                </TouchableOpacity>
                 {diaTravado && <View style={resumoFechado || detalhadoFechado ? styles.netSessaoHeaderCenter : undefined}><View style={[styles.netSessaoHeader, styles.netSessaoHeaderFechada, resumoFechado && styles.netSessaoHeaderResumo, detalhadoFechado && styles.netSessaoHeaderDetalhadoFechado]}>
                     <Text style={styles.netSessaoHeaderLabel}>Resultado:</Text>
                   <View style={styles.netSessaoHeaderValueRow}>
@@ -1240,8 +1249,8 @@ export function PokerScreen() {
                     </Text>
                   </View>
                 </View></View>}
-                {!resumoFechado && <View style={[styles.sessaoTopActions, detalhadoFechado && styles.sessaoTopActionsDetalhadoFechado]}>
-                  {!(diaTravado && visualizacaoSessoes === 'resumido') && <TouchableOpacity
+                <View style={[styles.sessaoTopActions, (resumoFechado || detalhadoFechado) && styles.sessaoTopActionsDetalhadoFechado]}>
+                  {!(diaTravado && modoDia === 'resumido') && <TouchableOpacity
                     accessibilityRole="button"
                     accessibilityLabel={diaTravado ? `Reabrir dia ${formatarDataPoker(dataSessao, mesBaseSessao)}` : `Travar dia ${formatarDataPoker(dataSessao, mesBaseSessao)}`}
                     style={styles.sessaoLockButton}
@@ -1249,13 +1258,22 @@ export function PokerScreen() {
                   >
                     <Ionicons name={diaTravado ? 'lock-open' : 'lock-closed'} size={20} color="#000000" />
                   </TouchableOpacity>}
-                </View>}
+                  <TouchableOpacity
+                    accessibilityRole="button"
+                    accessibilityState={{ expanded: diaExpandido }}
+                    accessibilityLabel={`${diaExpandido ? 'Recolher' : 'Expandir'} detalhes do dia ${formatarDataPoker(dataSessao, mesBaseSessao)}`}
+                    style={styles.sessaoLockButton}
+                    onPress={alternarExpansaoDia}
+                  >
+                    <Ionicons name={diaExpandido ? 'chevron-up' : 'chevron-down'} size={20} color="#000000" />
+                  </TouchableOpacity>
+                </View>
               </View>
 
               {/* ======================================================== */}
               {/* RESUMO DA SESSÃO */}
               {/* ======================================================== */}
-              {visualizacaoSessoes === 'detalhado' && <>
+              {modoDia === 'detalhado' && <>
                   <View style={styles.resumoSessaoEmCimaContainer}>
                 <View style={styles.resumoGridCards}>
                   <View style={styles.resumoGridRow}>
@@ -1291,7 +1309,7 @@ export function PokerScreen() {
               </>}
 
               {/* Locais da sessão: empilhados no celular, em grade no computador (modo Detalhe). */}
-              <View style={detalheDesktop ? styles.locaisGradeDesktop : undefined}>
+              <View style={detalheDesktop && diaExpandido ? styles.locaisGradeDesktop : undefined}>
               {locaisSessaoVisiveis.map((local, indiceLocal) => {
                 const itensLocal = itens.filter((item) => nomeLocalCanonico(item.local, configuracoesLocais) === local)
                 const buyInLocal = itensLocal.reduce((total, item) => total + (Number(item.valor) || 0), 0)
@@ -1305,7 +1323,7 @@ export function PokerScreen() {
                 const configLocal = configuracoesLocais.find((item) => item.nome.toLowerCase() === local.toLowerCase() || item.aliases?.some((alias) => alias.toLowerCase() === local.toLowerCase()))
                 const corDoLocal = configLocal?.cor || (local.toLowerCase() === 'h2' ? '#77158D' : local.toLowerCase() === 'montecarlo' ? '#5B120E' : '#475569')
                 const logoLocal = configLocal?.fotoUrl ? { uri: configLocal.fotoUrl } : LOGOS_CLUBES[local.toLowerCase()]
-                return <View key={local} style={[{ marginHorizontal: 12, marginTop: visualizacaoSessoes === 'resumido' && indiceLocal === 0 ? 12 : 0, marginBottom: 12, borderWidth: 1, borderColor: corDoLocal, borderRadius: 12, overflow: 'hidden', backgroundColor: '#fff' }, detalheDesktop && styles.localCardDesktop]}>
+                return <View key={local} style={[{ marginHorizontal: 12, marginTop: modoDia === 'resumido' && indiceLocal === 0 ? 12 : 0, marginBottom: 12, borderWidth: 1, borderColor: corDoLocal, borderRadius: 12, overflow: 'hidden', backgroundColor: '#fff' }, detalheDesktop && diaExpandido && styles.localCardDesktop]}>
                   <View style={{ paddingHorizontal: 12, paddingVertical: 10, backgroundColor: corDoLocal, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 12 }}>
                     <View style={{ flex: 1, minWidth: 0, flexDirection: 'row', alignItems: 'center', gap: 9 }}>
                       {logoLocal && <Image accessibilityLabel={`Logo ${local}`} source={logoLocal} resizeMode="contain" style={{ width: 40, height: 40 }} />}
@@ -1324,7 +1342,7 @@ export function PokerScreen() {
                         <Text style={{ fontSize: 12, fontWeight: '600', color: 'rgba(255,255,255,0.82)' }}>{formatCurrency(cashoutLocal)}</Text>
                       </View>}
                     </View>
-                    {!diaTravado && visualizacaoSessoes === 'detalhado' && <View style={{ flexDirection: 'row', alignItems: 'center', gap: 7, marginLeft: 8 }}>
+                    {!diaTravado && modoDia === 'detalhado' && <View style={{ flexDirection: 'row', alignItems: 'center', gap: 7, marginLeft: 8 }}>
                       <TouchableOpacity accessibilityRole="button" accessibilityLabel={`Novo lançamento em ${local}`} style={{ width: 36, height: 36, borderRadius: 10, backgroundColor: '#FFFFFF', alignItems: 'center', justifyContent: 'center' }} onPress={() => abrirModalNovo(dataSessao, local)}>
                         <Ionicons name="add" size={23} color={corDoLocal} />
                       </TouchableOpacity>
@@ -1333,7 +1351,7 @@ export function PokerScreen() {
                       </TouchableOpacity>
                     </View>}
                   </View>
-                  {visualizacaoSessoes === 'detalhado' && <View style={[styles.tableContainer, { marginHorizontal: 8 }]}>
+                  {modoDia === 'detalhado' && <View style={[styles.tableContainer, { marginHorizontal: 8 }]}>
                     <View style={styles.tableHeader}>
                       <Text style={[styles.th, { flex: 1.1 }]}>Cartão</Text><Text style={[styles.th, styles.thRight, { width: colBuyIn }]}>Buy-in</Text><Text style={[styles.th, styles.thRight, { width: colTaxa }]}>Taxa</Text><Text style={[styles.th, { width: 42 }]} />
                     </View>
@@ -1345,7 +1363,7 @@ export function PokerScreen() {
                     </View>)}
                     {itensLocal.length === 0 && <Text style={{ padding: 12, color: colors.muted }}>Nenhum lançamento neste local.</Text>}
                   </View>}
-                  {visualizacaoSessoes === 'detalhado' && <View style={{ paddingHorizontal: 12, paddingVertical: 8, borderTopWidth: 1, borderTopColor: '#E2E8F0' }}>
+                  {modoDia === 'detalhado' && <View style={{ paddingHorizontal: 12, paddingVertical: 8, borderTopWidth: 1, borderTopColor: '#E2E8F0' }}>
                     <TouchableOpacity
                       accessibilityRole="button"
                       accessibilityState={{ expanded: Boolean(menusFotosAbertos[chaveFotosLocal]) }}
@@ -1388,7 +1406,7 @@ export function PokerScreen() {
               })}
               </View>
               {!diaTravado && <View style={styles.sessaoBottomBar}>
-                {visualizacaoSessoes === 'detalhado' && <View style={styles.addLocalMenuArea}>
+                {modoDia === 'detalhado' && <View style={styles.addLocalMenuArea}>
                   <TouchableOpacity
                     accessibilityRole="button"
                     accessibilityState={{ expanded: menuAdicionarLocalAberto === chaveAdicionarLocal, disabled: locaisDisponiveis.length === 0 }}

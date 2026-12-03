@@ -112,63 +112,109 @@ export function TorneioDetalheScreen({ route }: Props) {
   if (carregando) return <View style={styles.center}><ActivityIndicator size="large" color={colors.primary} /><Text style={styles.muted}>Carregando detalhes do torneio…</Text></View>
   if (erro || !torneio) return <View style={styles.center}><Ionicons name="alert-circle-outline" size={30} color="#B42318" /><Text style={styles.error}>{erro || 'Torneio não encontrado.'}</Text><TouchableOpacity onPress={() => setTentativa((valor) => valor + 1)} style={styles.retryButton}><Text style={styles.retryText}>Tentar novamente</Text></TouchableOpacity></View>
 
-  const camposVisiveis = camposDetalhe.map((campo) => ({ ...campo, valor: torneio[campo.chave] }))
-  return <ScrollView style={styles.screen} contentContainerStyle={styles.content}>
-    <Text style={styles.title}>{torneio.nome}</Text>
-    <Text style={styles.subtitle}>Registro publicado no banco de torneios.</Text>
+  const camposPreenchidos = camposDetalhe
+    .map((campo) => ({ ...campo, valor: torneio[campo.chave] }))
+    .filter((campo) => campo.valor !== null && campo.valor !== undefined && campo.valor !== '')
+  const camposCurtos = camposPreenchidos.filter((campo) => campo.tipo !== 'area')
+  const camposLongos = camposPreenchidos.filter((campo) => campo.tipo === 'area')
+  const cor = /^#[\da-fA-F]{6}$/.test(String(torneio.clube_cor)) ? String(torneio.clube_cor) : colors.primary
+  const corTexto = corClara(cor) ? '#1F2622' : '#FFFFFF'
+  const corSuave = corClara(cor) ? 'rgba(31, 38, 34, 0.7)' : 'rgba(255, 255, 255, 0.8)'
 
-    <View style={styles.section}>
-      <Text style={styles.sectionTitle}>Resumo</Text>
-      <View style={[styles.summaryGrid, desktop && styles.summaryGridDesktop]}>
-        <ResumoItem label="Clube" value={torneio.clube_nome} color={torneio.clube_cor} />
-        <ResumoItem label="Data" value={dataFormatada} />
-        <ResumoItem label="Início" value={String(torneio.hora_inicio || '—').slice(0, 5)} />
-        <ResumoItem label="Late até" value={String(torneio.hora_late || '—').slice(0, 5)} />
-        <ResumoItem label="Garantido" value={valorMoeda(torneio.garantido)} />
-        <ResumoItem label="Buy-in + addon" value={valorMoeda(torneio.buyin_total)} />
+  return <ScrollView style={styles.screen} contentContainerStyle={[styles.content, desktop && styles.contentDesktop]}>
+    <View style={styles.hero}>
+      <View style={[styles.heroLate, desktop && styles.heroLateDesktop, { backgroundColor: cor }]}>
+        <Text style={[styles.heroLateTag, { color: corSuave }]}>LATE</Text>
+        <Text style={[styles.heroLateValue, desktop && styles.heroLateValueDesktop, { color: corTexto }]}>{horaCurta(torneio.hora_late)}</Text>
+        <Text style={[styles.heroStart, { color: corSuave }]}>Início {horaCurta(torneio.hora_inicio)}</Text>
+      </View>
+      <View style={styles.heroMain}>
+        <Text style={[styles.title, desktop && styles.titleDesktop]}>{torneio.nome}</Text>
+        <View style={styles.heroMeta}>
+          <View style={[styles.clubChip, { backgroundColor: cor }]}><Text numberOfLines={1} style={[styles.clubChipText, { color: corTexto }]}>{torneio.clube_nome}</Text></View>
+          <View style={styles.dateChip}><Ionicons name="calendar-outline" size={12} color={colors.muted} /><Text style={styles.dateChipText}>{dataFormatada}</Text></View>
+        </View>
       </View>
     </View>
 
-    <View style={styles.section}>
+    <View style={styles.statsRow}>
+      <View style={[styles.statBox, styles.statBoxStrong]}>
+        <Text style={styles.statLabel}>Garantido</Text>
+        <Text numberOfLines={1} adjustsFontSizeToFit style={styles.statValueStrong}>{valorMoeda(torneio.garantido)}</Text>
+      </View>
+      <View style={styles.statBox}>
+        <Text style={styles.statLabel}>Buy-in + Add-on</Text>
+        <Text numberOfLines={1} adjustsFontSizeToFit style={styles.statValue}>{valorMoeda(torneio.buyin_total)}</Text>
+      </View>
+    </View>
+
+    {camposCurtos.length ? <View style={styles.section}>
       <Text style={styles.sectionTitle}>Detalhes</Text>
-      <View style={[styles.detailGrid, desktop && styles.detailGridDesktop]}>
-        {camposVisiveis.map((campo) => <View key={campo.chave} style={styles.detailItem}>
+      <View style={[styles.detailList, desktop && styles.detailListDesktop]}>
+        {camposCurtos.map((campo) => <View key={campo.chave} style={[styles.detailRow, desktop && styles.detailRowDesktop]}>
           <Text style={styles.detailLabel}>{campo.rotulo}</Text>
-          {campo.chave === 'url_origem' && campo.valor
-            ? <TouchableOpacity accessibilityRole="link" onPress={() => void Linking.openURL(String(campo.valor))}><Text style={styles.link}>Abrir página</Text></TouchableOpacity>
-            : <Text selectable style={[styles.detailValue, campo.tipo === 'area' && styles.multilineValue]}>{exibirCampo(campo, campo.valor)}</Text>}
+          {campo.chave === 'url_origem'
+            ? <TouchableOpacity accessibilityRole="link" onPress={() => void Linking.openURL(String(campo.valor))} style={styles.linkButton}><Text style={styles.link}>Abrir página</Text><Ionicons name="open-outline" size={13} color={colors.primary} /></TouchableOpacity>
+            : <Text selectable style={styles.detailValue}>{exibirCampo(campo, campo.valor)}</Text>}
         </View>)}
       </View>
-    </View>
+    </View> : null}
+
+    {camposLongos.map((campo) => <View key={campo.chave} style={styles.section}>
+      <Text style={styles.sectionTitle}>{campo.rotulo}</Text>
+      <Text selectable style={styles.longText}>{String(campo.valor)}</Text>
+    </View>)}
   </ScrollView>
 }
 
-function ResumoItem({ label, value, color }: { label: string; value: string; color?: string }) {
-  return <View style={styles.summaryItem}>
-    <Text style={styles.detailLabel}>{label}</Text>
-    <Text style={[styles.summaryValue, color ? { color } : null]}>{value}</Text>
-  </View>
+function horaCurta(valor: any) {
+  return valor ? String(valor).slice(0, 5) : '—'
+}
+
+function corClara(cor: string) {
+  const hex = cor.replace('#', '')
+  if (!/^[\da-fA-F]{6}$/.test(hex)) return false
+  const canal = (inicio: number) => parseInt(hex.slice(inicio, inicio + 2), 16) / 255
+  return 0.299 * canal(0) + 0.587 * canal(2) + 0.114 * canal(4) > 0.6
 }
 
 const styles = {
   screen: { flex: 1, backgroundColor: colors.background } as const,
-  content: { width: '100%', maxWidth: 1100, alignSelf: 'center', padding: 18, paddingBottom: 36, gap: 8 } as const,
+  content: { width: '100%', maxWidth: 1000, alignSelf: 'center', padding: 12, paddingBottom: 36, gap: 10 } as const,
+  contentDesktop: { padding: 20, gap: 12 } as const,
   center: { flex: 1, minHeight: 260, alignItems: 'center', justifyContent: 'center', gap: 12, padding: 24, backgroundColor: colors.background } as const,
-  title: { color: colors.text, fontSize: 23, lineHeight: 29, fontWeight: '800' as const },
-  subtitle: { color: colors.muted, fontSize: 13, marginBottom: 8 },
-  section: { gap: 12, marginTop: 12, padding: 16, borderWidth: 1, borderColor: colors.border, borderRadius: 14, backgroundColor: colors.surface },
-  sectionTitle: { margin: 0, color: colors.text, fontSize: 18, fontWeight: '800' as const },
-  summaryGrid: { flexDirection: 'row', flexWrap: 'wrap', gap: 10 } as const,
-  summaryGridDesktop: { gap: 12 } as const,
-  summaryItem: { flexGrow: 1, flexBasis: '30%', minWidth: 140, padding: 12, borderRadius: 9, backgroundColor: colors.background } as const,
-  summaryValue: { marginTop: 4, color: '#000', fontSize: 15, fontWeight: '700' as const },
-  detailGrid: { gap: 12 } as const,
-  detailGridDesktop: { flexDirection: 'row', flexWrap: 'wrap' } as const,
-  detailItem: { flexGrow: 1, flexBasis: '30%', minWidth: 230, paddingVertical: 8, paddingHorizontal: 10, borderBottomWidth: 1, borderBottomColor: colors.border },
-  detailLabel: { color: colors.muted, fontSize: 12, fontWeight: '700' as const },
-  detailValue: { marginTop: 4, color: colors.text, fontSize: 14, lineHeight: 20 },
-  multilineValue: { minHeight: 24 },
-  link: { marginTop: 4, color: colors.primary, fontSize: 14, fontWeight: '700' as const, textDecorationLine: 'underline' as const },
+  hero: { flexDirection: 'row', alignItems: 'stretch', borderWidth: 1, borderColor: colors.border, borderRadius: 14, backgroundColor: colors.surface, overflow: 'hidden' } as const,
+  heroLate: { width: 88, alignItems: 'center', justifyContent: 'center', gap: 2, paddingVertical: 14, paddingHorizontal: 4 } as const,
+  heroLateDesktop: { width: 120 } as const,
+  heroLateTag: { fontSize: 9, fontWeight: '800' as const, letterSpacing: 1.2 },
+  heroLateValue: { fontSize: 24, fontWeight: '800' as const },
+  heroLateValueDesktop: { fontSize: 32 } as const,
+  heroStart: { fontSize: 11, fontWeight: '700' as const },
+  heroMain: { flex: 1, minWidth: 0, justifyContent: 'center', gap: 8, padding: 14 } as const,
+  title: { color: colors.text, fontSize: 18, lineHeight: 23, fontWeight: '800' as const },
+  titleDesktop: { fontSize: 24, lineHeight: 30 } as const,
+  heroMeta: { flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', gap: 6 } as const,
+  clubChip: { maxWidth: 200, paddingHorizontal: 9, paddingVertical: 3, borderRadius: 20 } as const,
+  clubChipText: { fontSize: 11, fontWeight: '800' as const, letterSpacing: 0.3 },
+  dateChip: { flexDirection: 'row', alignItems: 'center', gap: 4, paddingHorizontal: 8, paddingVertical: 3, borderRadius: 20, backgroundColor: colors.background } as const,
+  dateChipText: { color: colors.textSecondary, fontSize: 11, fontWeight: '700' as const },
+  statsRow: { flexDirection: 'row', gap: 10 } as const,
+  statBox: { flex: 1, minWidth: 0, gap: 3, padding: 12, borderWidth: 1, borderColor: colors.border, borderRadius: 12, backgroundColor: '#FAF8F1' } as const,
+  statBoxStrong: { backgroundColor: colors.surface } as const,
+  statLabel: { color: colors.muted, fontSize: 9, fontWeight: '800' as const, letterSpacing: 0.6, textTransform: 'uppercase' as const },
+  statValueStrong: { color: colors.primary, fontSize: 22, fontWeight: '800' as const },
+  statValue: { color: colors.text, fontSize: 18, fontWeight: '800' as const },
+  section: { gap: 8, padding: 14, borderWidth: 1, borderColor: colors.border, borderRadius: 14, backgroundColor: colors.surface } as const,
+  sectionTitle: { color: colors.text, fontSize: 15, fontWeight: '800' as const },
+  detailList: { gap: 0 } as const,
+  detailListDesktop: { flexDirection: 'row', flexWrap: 'wrap', columnGap: 24 } as const,
+  detailRow: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 12, paddingVertical: 9, borderBottomWidth: 1, borderBottomColor: colors.border } as const,
+  detailRowDesktop: { width: '47%' } as const,
+  detailLabel: { flexShrink: 1, color: colors.muted, fontSize: 12, fontWeight: '600' as const },
+  detailValue: { flexShrink: 1, color: colors.text, fontSize: 13, fontWeight: '700' as const, textAlign: 'right' as const },
+  longText: { color: colors.text, fontSize: 13, lineHeight: 20 },
+  linkButton: { flexDirection: 'row', alignItems: 'center', gap: 4 } as const,
+  link: { color: colors.primary, fontSize: 13, fontWeight: '700' as const },
   muted: { color: colors.muted, fontSize: 13 },
   error: { maxWidth: 520, color: '#B42318', fontSize: 14, textAlign: 'center' as const },
   retryButton: { marginTop: 4, paddingHorizontal: 16, paddingVertical: 10, borderRadius: 8, backgroundColor: colors.primary },
