@@ -16,8 +16,8 @@ import { LARGURA_MINIMA_DESKTOP, useLayoutMode } from '../services/LayoutModePro
 import type { PreferenciaLayout } from '../services/LayoutModeProvider'
 import { carregarConfiguracoesLocaisPoker, carregarFormatoNegativoPoker, carregarJogosCalculadoraPoker, carregarLocaisPoker, carregarTaxaPadraoPoker, enviarLogoLocalPoker, limparCacheDadosRemotos, POKER_CLUB_MANAGER_EMAIL, removerLogoLocalPoker, salvarConfiguracoesLocaisPoker, salvarFormatoNegativoPoker, salvarJogosCalculadoraPoker, salvarLocaisPoker, salvarTaxaPadraoPoker, sincronizarConfiguracoesLocaisPoker } from '../services/planilhasService'
 import type { FormatoNegativoPoker, JogoCalculadoraPoker, LocalPokerConfig } from '../services/planilhasService'
-import { carregarNumPerguntasQuizPoker, carregarTiposQuizPoker, QUIZ_OPCOES_NUM_PERGUNTAS, QUIZ_TIPOS, salvarNumPerguntasQuizPoker, salvarTiposQuizPoker } from '../utils/pokerQuiz'
-import type { QuizTipo } from '../utils/pokerQuiz'
+import { carregarDistJogadoresQuizPoker, carregarNumPerguntasQuizPoker, carregarTiposQuizPoker, QUIZ_OPCOES_JOGADORES, QUIZ_OPCOES_NUM_PERGUNTAS, QUIZ_TIPOS, salvarDistJogadoresQuizPoker, salvarNumPerguntasQuizPoker, salvarTiposQuizPoker } from '../utils/pokerQuiz'
+import type { QuizDistJogadores, QuizTipo } from '../utils/pokerQuiz'
 import type { ModuleKey } from '../services/ModuleAccessProvider'
 
 type ConviteRecebido = { convite_id: string; agenda_id: string; agenda_nome: string; remetente: string; criado_em: string }
@@ -59,6 +59,7 @@ export function ConfiguracoesScreen() {
   const [jogosCalculadoraPoker, setJogosCalculadoraPoker] = useState<JogoCalculadoraPoker[]>(carregarJogosCalculadoraPoker())
   const [tiposQuizPoker, setTiposQuizPoker] = useState<QuizTipo[]>(carregarTiposQuizPoker())
   const [numPerguntasQuizPoker, setNumPerguntasQuizPoker] = useState<number>(carregarNumPerguntasQuizPoker())
+  const [distJogadoresQuizPoker, setDistJogadoresQuizPoker] = useState<QuizDistJogadores>(carregarDistJogadoresQuizPoker())
   const podeGerenciarClubes = databaseProvider !== 'nhost' || session?.user.email?.toLowerCase() === POKER_CLUB_MANAGER_EMAIL
 
   const carregar = useCallback(async () => {
@@ -279,6 +280,11 @@ export function ConfiguracoesScreen() {
     salvarNumPerguntasQuizPoker(total)
   }
 
+  function alterarDistJogadoresQuizPoker(dist: QuizDistJogadores) {
+    setDistJogadoresQuizPoker(dist)
+    salvarDistJogadoresQuizPoker(dist)
+  }
+
   return <View style={styles.page}>
     <View style={styles.fixedHeader}>
       <Text style={styles.title}>Configurações</Text>
@@ -357,6 +363,16 @@ export function ConfiguracoesScreen() {
               const selecionado = numPerguntasQuizPoker === total
               return <TouchableOpacity key={total} accessibilityRole="radio" accessibilityState={{ checked: selecionado }} onPress={() => alterarNumPerguntasQuizPoker(total)} style={[styles.negativeFormatOption, { minWidth: 56, justifyContent: 'center' }, selecionado && styles.negativeFormatOptionActive]}>
                 <Text style={[styles.negativeFormatText, selecionado && { color: colors.primary }]}>{total}</Text>
+              </TouchableOpacity>
+            })}
+          </View>
+          <Text style={[styles.itemSub, { marginTop: 12, marginBottom: 6 }]}>Jogadores por pergunta</Text>
+          <View style={styles.negativeFormatOptions}>
+            {QUIZ_OPCOES_JOGADORES.map((opcao) => {
+              const selecionado = distJogadoresQuizPoker === opcao.id
+              return <TouchableOpacity key={opcao.id} accessibilityRole="radio" accessibilityState={{ checked: selecionado }} onPress={() => alterarDistJogadoresQuizPoker(opcao.id)} style={[styles.negativeFormatOption, selecionado && styles.negativeFormatOptionActive]}>
+                <Ionicons name={selecionado ? 'radio-button-on' : 'radio-button-off'} size={18} color={selecionado ? colors.primary : colors.muted} />
+                <Text style={styles.negativeFormatText}>{opcao.label}</Text>
               </TouchableOpacity>
             })}
           </View>

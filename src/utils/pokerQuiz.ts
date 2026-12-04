@@ -35,6 +35,52 @@ export function carregarNumPerguntasQuizPoker(): number {
   return QUIZ_TOTAL_PERGUNTAS
 }
 
+// Distribuição de quantos jogadores aparecem em cada pergunta.
+export type QuizDistJogadores = 'so2' | '70-30' | '90-10' | '70-20-10'
+export const QUIZ_OPCOES_JOGADORES: { id: QuizDistJogadores; label: string; pesos: Record<number, number> }[] = [
+  { id: 'so2', label: 'Somente 2 jogadores', pesos: { 2: 100 } },
+  { id: '70-30', label: '70% com 2 · 30% com 3', pesos: { 2: 70, 3: 30 } },
+  { id: '90-10', label: '90% com 2 · 10% com 3', pesos: { 2: 90, 3: 10 } },
+  { id: '70-20-10', label: '70% com 2 · 20% com 3 · 10% com 4', pesos: { 2: 70, 3: 20, 4: 10 } }
+]
+const QUIZ_DIST_JOGADORES_PADRAO: QuizDistJogadores = '70-30'
+const CHAVE_DIST_JOGADORES_QUIZ = '@fin_poker_quiz_dist_jogadores'
+
+export function carregarDistJogadoresQuizPoker(): QuizDistJogadores {
+  try {
+    if (typeof localStorage !== 'undefined') {
+      const salvo = localStorage.getItem(CHAVE_DIST_JOGADORES_QUIZ)
+      const opcao = QUIZ_OPCOES_JOGADORES.find((o) => o.id === salvo)
+      if (opcao) return opcao.id
+    }
+  } catch (erro) {
+    console.warn('Erro ao ler a quantidade de jogadores do quiz:', erro)
+  }
+  return QUIZ_DIST_JOGADORES_PADRAO
+}
+
+export function salvarDistJogadoresQuizPoker(dist: QuizDistJogadores): void {
+  try {
+    if (typeof localStorage !== 'undefined') localStorage.setItem(CHAVE_DIST_JOGADORES_QUIZ, dist)
+  } catch (erro) {
+    console.warn('Erro ao salvar a quantidade de jogadores do quiz:', erro)
+  }
+}
+
+// Quantidade de jogadores de cada pergunta, na proporção escolhida (maiores restos) e embaralhada.
+export function sortearJogadoresQuiz(dist: QuizDistJogadores, total: number): number[] {
+  const pesos = (QUIZ_OPCOES_JOGADORES.find((o) => o.id === dist) ?? QUIZ_OPCOES_JOGADORES[0]).pesos
+  const chaves = Object.keys(pesos).map(Number)
+  const ideais = chaves.map((k) => (pesos[k] / 100) * total)
+  const contagem = ideais.map(Math.floor)
+  let resto = total - contagem.reduce((a, b) => a + b, 0)
+  const ordem = ideais.map((v, i) => ({ i, frac: v - Math.floor(v) })).sort((a, b) => b.frac - a.frac)
+  for (let k = 0; resto > 0; k = (k + 1) % ordem.length, resto--) contagem[ordem[k].i]++
+  const lista: number[] = []
+  chaves.forEach((k, i) => { for (let n = 0; n < contagem[i]; n++) lista.push(k) })
+  return embaralhar(lista)
+}
+
 export function salvarNumPerguntasQuizPoker(total: number): void {
   if (!QUIZ_OPCOES_NUM_PERGUNTAS.includes(total)) return
   try {
@@ -218,7 +264,8 @@ export function calcularEquidadeQuiz(game: QuizGame, maos: number[][], board: nu
     }
   } else {
     exata = false
-    const iteracoes = iteracoesMonteCarlo ?? MONTE_CARLO_PREFLOP[game]
+    // Com mais mãos cada runout custa mais: reduz as iterações para manter o tempo (margem segue bem abaixo de 5 p.p.).
+    const iteracoes = iteracoesMonteCarlo ?? Math.round(MONTE_CARLO_PREFLOP[game] * Math.min(1, 2.5 / n))
     const deck = [...baralho]
     for (let it = 0; it < iteracoes; it++) {
       // Embaralha só as primeiras posições necessárias (Fisher-Yates parcial).
@@ -470,13 +517,18 @@ export function gerarPerguntaQuiz(game: QuizGame, street?: QuizStreet, numJogado
 }
 
 // Monta o roteiro das perguntas: tipos selecionados em rodízio e ruas equilibradas.
-export function sortearPlanoQuiz(tipos: QuizTipo[], total = QUIZ_TOTAL_PERGUNTAS): { tipo: QuizTipo; street: QuizStreet }[] {
+export function sortearPlanoQuiz(
+  tipos: QuizTipo[],
+  total = QUIZ_TOTAL_PERGUNTAS,
+  dist: QuizDistJogadores = QUIZ_DIST_JOGADORES_PADRAO
+): { tipo: QuizTipo; street: QuizStreet; jogadores: number }[] {
   const lista = tipos.length > 0 ? tipos : ['equidade' as QuizTipo]
+  const jogadores = sortearJogadoresQuiz(dist, total)
   const tiposSorteados = embaralhar(Array.from({ length: total }, (_, i) => lista[i % lista.length]))
   let contEq = Math.floor(Math.random() * 3)
   let contOutros = Math.floor(Math.random() * 2)
-  return tiposSorteados.map((tipo) => {
-    if (tipo === 'equidade') return { tipo, street: (['preflop', 'flop', 'turn'] as QuizStreet[])[contEq++ % 3] }
-    return { tipo, street: (['flop', 'turn'] as QuizStreet[])[contOutros++ % 2] }
+  return tiposSorteados.map((tipo, i) => {
+    if (tipo === 'equidade') return { tipo, street: (['preflop', 'flop', 'turn'] as QuizStreet[])[contEq++ % 3], jogadores: jogadores[i] }
+    return { tipo, street: (['flop', 'turn'] as QuizStreet[])[contOutros++ % 2], jogadores: jogadores[i] }
   })
 }

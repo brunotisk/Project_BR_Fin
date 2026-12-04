@@ -61,7 +61,7 @@ import {
 import type { FormatoNegativoPoker, LocalPokerConfig, FotoPoker, MetadadoContagemFotoPoker } from '../services/planilhasService'
 import { CartaoCredito, LancamentoPoker } from '../types'
 import { PloCalculator } from '../components/PloCalculator'
-import { PokerQuiz } from '../components/PokerQuiz'
+import { PokerLearn } from '../components/PokerLearn'
 import { PokerAgenda, consumirRetornoDaAgenda } from '../components/PokerAgenda'
 import { Toggle } from '../components/Toggle'
 
@@ -290,6 +290,7 @@ function LogoClube({ nome, cor, logo, tamanho }: { nome: string; cor: string; lo
 export function PokerScreen() {
   const desktop = useLayoutMode().modo === 'desktop'
   const [visualizacaoSessoes, setVisualizacaoSessoes] = useState<'resumido' | 'graficos' | 'sessoes' | 'calc' | 'quiz' | 'agenda'>('resumido')
+  const [focoLearn, setFocoLearn] = useState(false)
   // Aba única de sessões: cada dia abre (detalhe) ou fecha (resumo). Sem escolha manual, dia aberto começa expandido e dia travado começa recolhido.
   const [diasExpandidos, setDiasExpandidos] = useState<Record<string, boolean>>({})
   // Texto digitado nos campos com cara de texto (buy-in, taxa, cashout) até salvar ao sair do campo.
@@ -1160,6 +1161,8 @@ export function PokerScreen() {
         refreshControl={<RefreshControl refreshing={refreshing} onRefresh={() => { setRefreshing(true); carregar() }} />}
       >
         {/* Topo / Título & Botão Nova Entrada */}
+        {/* No jogo do Learn (Quiz/Ranking) o cabeçalho e os botões somem até clicar em Sair. */}
+        {!(visualizacaoSessoes === 'quiz' && focoLearn) && <>
         <View style={styles.header}>
           <View style={styles.headerTitleGroup}>
             <Text style={styles.title}>Poker</Text>
@@ -1188,6 +1191,7 @@ export function PokerScreen() {
             <Text style={[styles.viewModeButtonText, visualizacaoSessoes === 'agenda' && styles.viewModeButtonTextActive]}>Agenda</Text>
           </TouchableOpacity>
         </View>
+        </>}
 
         {visualizacaoSessoes === 'graficos' && <View style={[styles.graphScreen, desktop && styles.desktopGrid]}>
           <View style={[styles.graphFilterArea, desktop && { width: '100%' }]}>
@@ -1290,7 +1294,7 @@ export function PokerScreen() {
         </View>}
 
         {visualizacaoSessoes === 'calc' && <PloCalculator />}
-        {visualizacaoSessoes === 'quiz' && <PokerQuiz />}
+        {visualizacaoSessoes === 'quiz' && <PokerLearn onFocoChange={setFocoLearn} />}
         {visualizacaoSessoes === 'agenda' && <PokerAgenda />}
 
         {/* ======================================================== */}

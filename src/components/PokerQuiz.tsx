@@ -4,6 +4,7 @@ import { Ionicons } from '@expo/vector-icons'
 import { colors } from '../theme'
 import { getCardData } from '../utils/ploEquity'
 import {
+  carregarDistJogadoresQuizPoker,
   carregarNumPerguntasQuizPoker,
   carregarTiposQuizPoker,
   gerarPerguntaQuiz,
@@ -18,7 +19,7 @@ import {
 } from '../utils/pokerQuiz'
 
 // Cores dos jogadores (tons um pouco mais escuros que os da calculadora, para o texto branco ter contraste).
-const PLAYER_COLORS = ['#2563EB', '#059669', '#D97706']
+const PLAYER_COLORS = ['#2563EB', '#059669', '#D97706', '#7C3AED']
 const COR_EMPATE = '#64748B'
 const LETRAS = ['A', 'B', 'C', 'D', 'E']
 
@@ -84,19 +85,38 @@ function conteudoAlternativa(p: QuizPergunta, alt: QuizAlternativa) {
       </View>
     )
   }
-  return (alt.valores ?? []).map((v, i) => (
-    <View key={i} style={[styles.altChip, { backgroundColor: PLAYER_COLORS[i] }]}>
-      <Text style={styles.altChipTexto}>{v}%</Text>
+  const valores = alt.valores ?? []
+  return (
+    <View style={styles.altEquidade}>
+      <View style={styles.altChipsRow}>
+        {valores.map((v, i) => (
+          <View key={i} style={[styles.altChip, { backgroundColor: PLAYER_COLORS[i] }]}>
+            <Text style={styles.altChipTexto}>{v}%</Text>
+          </View>
+        ))}
+      </View>
+      {/* Barra empilhada com a proporção de cada mão */}
+      <View style={styles.altBarra}>
+        {valores.map((v, i) => v > 0 && (
+          <View key={i} style={{ flex: v, backgroundColor: PLAYER_COLORS[i] }} />
+        ))}
+      </View>
     </View>
-  ))
+  )
 }
 
-export function PokerQuiz() {
+export function PokerQuiz({ onEmJogoChange }: { onEmJogoChange?: (emJogo: boolean) => void } = {}) {
   const [fase, setFase] = useState<Fase>('inicio')
+
+  // Durante o jogo (e na tela de resultado) a aba esconde o cabeçalho; volta ao clicar em Sair/Trocar jogo.
+  useEffect(() => {
+    onEmJogoChange?.(fase !== 'inicio')
+  }, [fase, onEmJogoChange])
+  useEffect(() => () => onEmJogoChange?.(false), [onEmJogoChange])
   const [jogo, setJogo] = useState<QuizGame>('holdem')
   const [tiposAtivos, setTiposAtivos] = useState<QuizTipo[]>(carregarTiposQuizPoker())
   const [total, setTotal] = useState<number>(carregarNumPerguntasQuizPoker())
-  const [plano, setPlano] = useState<{ tipo: QuizTipo; street: QuizStreet }[]>([])
+  const [plano, setPlano] = useState<{ tipo: QuizTipo; street: QuizStreet; jogadores: number }[]>([])
   const [perguntas, setPerguntas] = useState<(QuizPergunta | undefined)[]>([])
   const [indice, setIndice] = useState(0)
   const [escolha, setEscolha] = useState<number | null>(null)
@@ -131,7 +151,7 @@ export function PokerQuiz() {
     const timer = setTimeout(() => {
       if (rodadaRef.current !== rodada) return
       const item = plano[alvo]
-      const pergunta = gerarPerguntaQuiz(jogo, item?.street, undefined, item?.tipo ?? 'equidade')
+      const pergunta = gerarPerguntaQuiz(jogo, item?.street, item?.jogadores, item?.tipo ?? 'equidade')
       gerandoRef.current.delete(alvo)
       if (rodadaRef.current !== rodada) return
       setPerguntas((anteriores) => {
@@ -155,7 +175,7 @@ export function PokerQuiz() {
     setTiposAtivos(tipos)
     setTotal(totalPerguntas)
     setJogo(jogoEscolhido)
-    setPlano(sortearPlanoQuiz(tipos, totalPerguntas))
+    setPlano(sortearPlanoQuiz(tipos, totalPerguntas, carregarDistJogadoresQuizPoker()))
     setPerguntas([])
     setIndice(0)
     setEscolha(null)
@@ -203,7 +223,7 @@ export function PokerQuiz() {
           </View>
           <Text style={styles.titulo}>Quiz de poker</Text>
           <Text style={styles.introTexto}>
-            {total} perguntas com 2 ou 3 mãos e um board. Escolha a alternativa certa entre 5 opções, calculadas com o
+            {total} perguntas com 2 a 4 mãos e um board. Escolha a alternativa certa entre 5 opções, calculadas com o
             mesmo avaliador da Calculadora. O tempo total da rodada é cronometrado.
           </Text>
           <View style={styles.tiposRow}>
@@ -213,7 +233,7 @@ export function PokerQuiz() {
               </View>
             ))}
           </View>
-          <Text style={styles.introDica}>Os tipos e o número de perguntas são escolhidos em Configurações › Poker.</Text>
+          <Text style={styles.introDica}>Tipos, número de perguntas e de jogadores são escolhidos em Configurações › Poker.</Text>
           <Text style={styles.secaoLabel}>Escolha o jogo</Text>
           <View style={styles.jogosRow}>
             {JOGOS.map((j) => (
@@ -916,6 +936,23 @@ const styles = StyleSheet.create({
     color: colors.muted,
     marginTop: -4,
     marginBottom: 8
+  },
+  altEquidade: {
+    flex: 1,
+    gap: 7
+  },
+  altChipsRow: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    gap: 6
+  },
+  altBarra: {
+    flexDirection: 'row',
+    height: 10,
+    borderRadius: 5,
+    overflow: 'hidden',
+    gap: 2,
+    backgroundColor: colors.border
   },
   altVencedor: {
     flexDirection: 'row',
