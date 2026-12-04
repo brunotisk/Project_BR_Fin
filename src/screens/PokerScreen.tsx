@@ -1177,11 +1177,11 @@ export function PokerScreen() {
           </TouchableOpacity>
           <TouchableOpacity accessibilityRole="button" accessibilityState={{ selected: visualizacaoSessoes === 'calc' }} onPress={() => setVisualizacaoSessoes('calc')} style={[styles.viewModeButton, styles.viewModeTabButton, visualizacaoSessoes === 'calc' && styles.viewModeButtonActive]}>
             <Ionicons name="calculator-outline" size={15} color={visualizacaoSessoes === 'calc' ? '#fff' : colors.primary} />
-            <Text style={[styles.viewModeButtonText, visualizacaoSessoes === 'calc' && styles.viewModeButtonTextActive]}>Calculadora</Text>
+            <Text style={[styles.viewModeButtonText, visualizacaoSessoes === 'calc' && styles.viewModeButtonTextActive]}>Odds</Text>
           </TouchableOpacity>
           <TouchableOpacity accessibilityRole="button" accessibilityState={{ selected: visualizacaoSessoes === 'quiz' }} onPress={() => setVisualizacaoSessoes('quiz')} style={[styles.viewModeButton, styles.viewModeTabButton, visualizacaoSessoes === 'quiz' && styles.viewModeButtonActive]}>
             <Ionicons name="school-outline" size={15} color={visualizacaoSessoes === 'quiz' ? '#fff' : colors.primary} />
-            <Text style={[styles.viewModeButtonText, visualizacaoSessoes === 'quiz' && styles.viewModeButtonTextActive]}>Quiz</Text>
+            <Text style={[styles.viewModeButtonText, visualizacaoSessoes === 'quiz' && styles.viewModeButtonTextActive]}>Learn</Text>
           </TouchableOpacity>
           <TouchableOpacity accessibilityRole="button" accessibilityState={{ selected: visualizacaoSessoes === 'agenda' }} onPress={() => setVisualizacaoSessoes('agenda')} style={[styles.viewModeButton, styles.viewModeTabButton, visualizacaoSessoes === 'agenda' && styles.viewModeButtonActive]}>
             <Ionicons name="calendar-outline" size={15} color={visualizacaoSessoes === 'agenda' ? '#fff' : colors.primary} />

@@ -123,13 +123,20 @@ function escaparSvg(valor: string) {
   return valor.replace(/[&<>"']/g, (caractere) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&apos;' })[caractere] || caractere)
 }
 
+// Valor sem centavos quando for inteiro (ex.: R$ 800 em vez de R$ 800,00).
+function moedaCurta(valor?: number | string | null) {
+  const numero = Number(valor)
+  if (valor === null || valor === undefined || valor === '' || !Number.isFinite(numero)) return moeda(valor)
+  return numero.toLocaleString('pt-BR', { style: 'currency', currency: 'BRL', minimumFractionDigits: Number.isInteger(numero) ? 0 : 2, maximumFractionDigits: 2 })
+}
+
 function custosDoTorneio(torneio: TorneioAgenda) {
   const preenchido = (valor?: number | string | null) => valor !== null && valor !== undefined && valor !== ''
   const custos: { rotulo: string; valor: string; extra?: string }[] = []
-  if (preenchido(torneio.buyin_valor)) custos.push({ rotulo: 'Buy-in', valor: moeda(torneio.buyin_valor), extra: preenchido(torneio.buyin_promo_valor) ? `promo ${moeda(torneio.buyin_promo_valor)}` : undefined })
-  if (preenchido(torneio.addon_valor)) custos.push({ rotulo: 'Add-on', valor: moeda(torneio.addon_valor) })
-  if (preenchido(torneio.taxa_valor)) custos.push({ rotulo: 'Taxa', valor: moeda(torneio.taxa_valor) })
-  if (preenchido(torneio.bonus_chip_valor)) custos.push({ rotulo: 'Bônus chip', valor: moeda(torneio.bonus_chip_valor) })
+  if (preenchido(torneio.buyin_valor)) custos.push({ rotulo: 'Buy-in', valor: moedaCurta(torneio.buyin_valor) })
+  if (preenchido(torneio.addon_valor)) custos.push({ rotulo: 'Add-on', valor: moedaCurta(torneio.addon_valor) })
+  if (preenchido(torneio.taxa_valor)) custos.push({ rotulo: 'Tx', valor: moedaCurta(torneio.taxa_valor) })
+  if (preenchido(torneio.bonus_chip_valor)) custos.push({ rotulo: 'BC', valor: moedaCurta(torneio.bonus_chip_valor) })
   return custos
 }
 
@@ -493,7 +500,40 @@ export function PokerAgenda() {
                 <Text style={styles.totalLabel}>Buy-in + Add-on</Text>
                 <Text numberOfLines={1} style={[styles.totalValue, desktop && styles.totalValueDesktop]}>{moeda(torneio.buyin_total)}</Text>
               </View>
-              return <TouchableOpacity key={torneio.id} accessibilityRole="button" accessibilityLabel={`Abrir detalhes de ${torneio.nome}`} onPress={() => { retornoDaAgendaPendente = true; navigation.navigate('DetalheTorneio', { torneioId: torneio.id }) }} style={[styles.card, duasColunas && styles.cardGrid, { borderLeftColor: cor }]}>
+              const abrirDetalhe = () => { retornoDaAgendaPendente = true; navigation.navigate('DetalheTorneio', { torneioId: torneio.id }) }
+              if (!desktop) return <TouchableOpacity key={torneio.id} accessibilityRole="button" accessibilityLabel={`Abrir detalhes de ${torneio.nome}`} onPress={abrirDetalhe} style={[styles.card, styles.cardMobile]}>
+                <View style={[styles.timeBox, styles.timeBoxMobile, { backgroundColor: cor }]}>
+                  <View style={[styles.clubSidePill, { backgroundColor: corTexto }]}>
+                    <Text numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.7} style={[styles.clubSideName, { color: cor }]}>{torneio.clube_nome}</Text>
+                  </View>
+                  <Text style={[styles.lateTag, { color: corSuave }]}>LATE</Text>
+                  <Text style={[styles.timeValue, { color: corTexto }]}>{horaCurta(torneio.hora_late)}</Text>
+                  <Text style={[styles.startText, { color: corSuave }]}>Início {horaCurta(torneio.hora_inicio)}</Text>
+                </View>
+                <View style={styles.cardMainMobile}>
+                  <Text numberOfLines={1} style={[styles.tournamentName, styles.textCenter]}>{torneio.nome}</Text>
+                  <View style={styles.valuesBoxMobile}>
+                    <View style={styles.valueColMobile}>
+                      <Text style={styles.totalLabel}>Garantido</Text>
+                      <Text numberOfLines={1} style={[styles.gtdValue, styles.valueMobileSize]}>{garantidoCurto(torneio.garantido).replace(/^GTD\s*/, '')}</Text>
+                    </View>
+                    <View style={styles.valuesBoxDivider} />
+                    <View style={styles.valueColMobile}>
+                      <Text style={styles.totalLabel}>Buy-in + Add-on</Text>
+                      <Text numberOfLines={1} style={[styles.totalValue, styles.valueMobileSize]}>{moeda(torneio.buyin_total)}</Text>
+                    </View>
+                  </View>
+                  <Text numberOfLines={1} ellipsizeMode="tail" style={[styles.costLineMobile, styles.textCenter]}>
+                    {custos.length ? custos.map((custo, indice) => <Text key={custo.rotulo}>
+                      {indice > 0 ? <Text style={styles.costLabel}>  ·  </Text> : null}
+                      <Text style={styles.costLabel}>{custo.rotulo} </Text>
+                      <Text style={styles.costValue}>{custo.valor}</Text>
+                      {custo.extra ? <Text style={styles.costExtra}> ({custo.extra})</Text> : null}
+                    </Text>) : <Text style={styles.costLabel}>Sem detalhes de valores</Text>}
+                  </Text>
+                </View>
+              </TouchableOpacity>
+              return <TouchableOpacity key={torneio.id} accessibilityRole="button" accessibilityLabel={`Abrir detalhes de ${torneio.nome}`} onPress={abrirDetalhe} style={[styles.card, duasColunas && styles.cardGrid, { borderLeftColor: cor }]}>
                 <View style={[styles.timeBox, desktop && styles.timeBoxDesktop, { backgroundColor: cor }]}>
                   <Text style={[styles.lateTag, { color: corSuave }]}>LATE</Text>
                   <Text style={[styles.timeValue, desktop && styles.timeValueDesktop, { color: corTexto }]}>{horaCurta(torneio.hora_late)}</Text>
@@ -511,7 +551,6 @@ export function PokerAgenda() {
                       {custo.extra ? <Text style={styles.costExtra}> ({custo.extra})</Text> : null}
                     </Text>)}
                   </View>
-                  {!desktop && <View style={styles.mobileFooter}>{garantido}{total}</View>}
                 </View>
                 {desktop && garantido}
                 {desktop && total}
@@ -589,6 +628,17 @@ const styles = {
   groupCount: { color: colors.muted, fontSize: 11, fontWeight: '600' as const },
   cards: { gap: 6 },
   cardsGrid: { flexDirection: 'row', flexWrap: 'wrap', justifyContent: 'space-between', columnGap: 0, rowGap: 6 } as const,
+  cardMobile: { height: 122 } as const,
+  timeBoxMobile: { width: 90, gap: 1, paddingVertical: 8, paddingHorizontal: 5 } as const,
+  clubSidePill: { maxWidth: '100%', marginBottom: 5, paddingHorizontal: 5, paddingVertical: 3, borderRadius: 6 } as const,
+  clubSideName: { fontSize: 12, lineHeight: 14, fontWeight: '900' as const, textAlign: 'center' as const },
+  cardMainMobile: { flex: 1, minWidth: 0, justifyContent: 'center', gap: 7, paddingHorizontal: 12, paddingVertical: 9 } as const,
+  textCenter: { textAlign: 'center' as const },
+  valuesBoxMobile: { flexDirection: 'row', alignItems: 'stretch', paddingVertical: 6, borderWidth: 1, borderColor: colors.border, borderRadius: 10, backgroundColor: '#FAF8F1' } as const,
+  valueColMobile: { flex: 1, minWidth: 0, alignItems: 'center', justifyContent: 'center', gap: 1, paddingHorizontal: 4 } as const,
+  valuesBoxDivider: { width: 1, marginVertical: 2, backgroundColor: colors.border } as const,
+  valueMobileSize: { fontSize: 17 } as const,
+  costLineMobile: { fontSize: 11 } as const,
   cardGrid: { width: '49.6%' } as const,
   card: { flexDirection: 'row', alignItems: 'stretch', borderWidth: 1, borderColor: colors.border, borderLeftWidth: 0, borderRadius: 10, backgroundColor: colors.surface, overflow: 'hidden', shadowColor: '#000', shadowOpacity: 0.03, shadowRadius: 3, elevation: 1 } as const,
   timeBox: { width: 68, alignItems: 'center', justifyContent: 'center', gap: 2, paddingVertical: 10, paddingHorizontal: 4 } as const,
@@ -608,7 +658,6 @@ const styles = {
   costLabel: { color: colors.muted, fontSize: 11 } as const,
   costValue: { color: colors.text, fontSize: 11, fontWeight: '700' as const },
   costExtra: { color: colors.income, fontSize: 10, fontWeight: '600' as const },
-  mobileFooter: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 8, marginTop: 2, paddingTop: 7, borderTopWidth: 1, borderTopColor: colors.border } as const,
   gtdBox: { flexDirection: 'row', alignItems: 'baseline', gap: 5 } as const,
   gtdBoxDesktop: { width: 116, flexDirection: 'column', alignItems: 'flex-end', justifyContent: 'center', gap: 1, paddingHorizontal: 14, borderLeftWidth: 1, borderLeftColor: colors.border } as const,
   gtdLabel: { color: colors.muted, fontSize: 9, fontWeight: '800' as const, letterSpacing: 0.8 },
