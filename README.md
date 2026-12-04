@@ -69,7 +69,8 @@ Para instalações Nhost já existentes, aplique migrations incrementais em
 `nhost/migrations` pelo SQL Editor/conexão PostgreSQL e depois execute
 `npm run nhost:metadata` para rastrear as tabelas novas no Hasura. A migration
 `003_poker_clubes.sql` centraliza o cadastro de clubes usado nas configurações
-do Poker e na gravação dos torneios.
+do Poker e na gravação dos torneios. A `004_lancamentos_pix.sql` cria o histórico
+de lançamentos PIX do simulador de caixa (data, clube, valor e status).
 
 `ADM_SECRET_HASURA_NHOST` é usado apenas pelos scripts administrativos e nunca deve ter o prefixo `EXPO_PUBLIC_`.
 O adaptador de compatibilidade traduz consultas, RPCs, autenticação e storage para Nhost. Para voltar ao Supabase,
@@ -96,6 +97,7 @@ defina `EXPO_PUBLIC_DATABASE_PROVIDER=supabase` e reinicie o Expo.
 | `015_poker_fotos.sql` | Anexos de fotos privados por sessão/local no Supabase Storage |
 | `016_exclusao_fotos_poker.sql` | Exclusão de fotos protegida pelo estado aberto do dia |
 | `018_cashout_por_local.sql` | Persistência dos cashouts e formas de pagamento por local, com RLS e exclusão vinculada à sessão |
+| `20261204190000_lancamentos_pix.sql` | Histórico dos lançamentos PIX do simulador de caixa (data, clube, descrição, valor e status pendente/transferido/cancelado), com RLS |
 
 - Não edite migrations já aplicadas: mudanças entram como uma nova migration.
   Para as próximas, use `npx supabase migration new nome`, que gera o prefixo com timestamp

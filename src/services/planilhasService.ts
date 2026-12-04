@@ -115,7 +115,17 @@ const STORAGE_KEYS = {
 const CHAVE_MES_SIMULADOR_CAIXA = 'simulador-cartoes'
 const CHAVE_LOCAL_SIMULADOR_CAIXA = '@fin_simulador_cartoes'
 
-export type LancamentoPixSimulador = { id: string; descricao: string; valor: number }
+export type LancamentoPixSimulador = {
+  id: string
+  descricao: string
+  valor: number
+  /** Data do PIX (YYYY-MM-DD), escolhida no calendário. */
+  data?: string | null
+  /** Clube/local do PIX; quando presente, a descrição é composta por data + clube. */
+  clube?: string | null
+}
+
+export type StatusLancamentoPix = 'pendente' | 'transferido' | 'cancelado'
 
 export type DadosSimuladorCaixa = {
   valor_cartoes: number
@@ -154,7 +164,9 @@ function normalizarLancamentosPix(bruto: unknown, valorPixLegado: number): Lanca
       .map((item) => ({
         id: typeof item.id === 'string' && item.id ? item.id : gerarUuidPoker(),
         descricao: typeof item.descricao === 'string' ? item.descricao : '',
-        valor: Number(item.valor) || 0
+        valor: Number(item.valor) || 0,
+        data: typeof item.data === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(item.data) ? item.data : null,
+        clube: typeof item.clube === 'string' && item.clube.trim() ? item.clube.trim() : null
       }))
       .filter((item) => item.valor !== 0)
     : []
@@ -315,7 +327,8 @@ export async function carregarSimuladorCaixa(): Promise<DadosSimuladorCaixa> {
         if (Array.isArray(metadados.cartoes_selecionados)) cartoesSelecionados = metadados.cartoes_selecionados
         lancamentosBrutos = metadados.lancamentos_pix
       } catch { /* Registro antigo sem configuração do seletor. */ }
-      const lancamentosPix = normalizarLancamentosPix(lancamentosBrutos, Number(data.valor_pix) || 0)
+      const lancamentosDaTabela = await carregarLancamentosPixPendentes(usuarioId)
+      const lancamentosPix = lancamentosDaTabela ?? normalizarLancamentosPix(lancamentosBrutos, Number(data.valor_pix) || 0)
       const simulador: DadosSimuladorCaixa = {
         valor_cartoes: Number(data.valor_cartoes) || 0,
         valor_contas: Number(data.valor_contas) || 0,
@@ -368,6 +381,90 @@ export async function salvarSimuladorCaixa(simulador: DadosSimuladorCaixa): Prom
   if (error) throw error
 
   setLocalItem(CHAVE_LOCAL_SIMULADOR_CAIXA, simulador)
+}
+
+// ==========================================
+// LANÇAMENTOS PIX (HISTÓRICO NO BANCO)
+// ==========================================
+// Cada PIX do simulador vira uma linha em `lancamentos_pix`. Os pendentes são os
+// que aparecem no simulador; ao atualizar a conta corrente eles passam para
+// "transferido" e ao zerar o simulador para "cancelado", então o histórico fica
+// guardado. O JSON em fechamentos_mensais.observacao continua como reserva.
+
+function linhaParaLancamentoPix(linha: any): LancamentoPixSimulador {
+  return {
+    id: String(linha.id),
+    descricao: linha.descricao || '',
+    valor: Number(linha.valor) || 0,
+    data: linha.data || null,
+    clube: linha.clube || null
+  }
+}
+
+/** Devolve `null` quando a tabela ainda não existe/está inacessível, para usar o JSON antigo. */
+async function carregarLancamentosPixPendentes(usuarioId: string): Promise<LancamentoPixSimulador[] | null> {
+  try {
+    const { data, error } = await (supabase as any)
+      .from('lancamentos_pix')
+      .select('id, descricao, valor, data, clube, criado_em')
+      .eq('usuario_id', usuarioId)
+      .eq('status', 'pendente')
+      .order('criado_em')
+    if (error) throw error
+    const linhas = (data || []) as any[]
+    // Primeira vez após a migration: a tabela está vazia, mantém o que estava no JSON.
+    if (!linhas.length) {
+      const { data: qualquer, error: erroQualquer } = await (supabase as any)
+        .from('lancamentos_pix').select('id').eq('usuario_id', usuarioId).limit(1)
+      if (erroQualquer || !qualquer?.length) return null
+    }
+    return linhas.map(linhaParaLancamentoPix)
+  } catch (erro) {
+    console.warn('Tabela lancamentos_pix indisponível; usando o simulador salvo:', erro)
+    return null
+  }
+}
+
+export type SincronizacaoLancamentosPix = {
+  pendentes: LancamentoPixSimulador[]
+  transferidos?: LancamentoPixSimulador[]
+  cancelados?: LancamentoPixSimulador[]
+  /** Ids apagados pelo usuário (lixeira). */
+  removidosIds?: string[]
+}
+
+export async function sincronizarLancamentosPix(sincronizacao: SincronizacaoLancamentosPix): Promise<void> {
+  const { data: userData, error: authError } = await supabase.auth.getUser()
+  if (authError) throw authError
+  const usuarioId = userData?.user?.id
+  if (!usuarioId) throw new Error('Faça login para gravar os lançamentos PIX.')
+
+  const agora = new Date().toISOString()
+  const montar = (item: LancamentoPixSimulador, status: StatusLancamentoPix) => ({
+    id: item.id,
+    usuario_id: usuarioId,
+    descricao: item.descricao || '',
+    valor: Number(item.valor) || 0,
+    data: item.data || null,
+    clube: item.clube || null,
+    status,
+    transferido_em: status === 'transferido' ? agora : null,
+    atualizado_em: agora
+  })
+  const registros = [
+    ...sincronizacao.pendentes.map((item) => montar(item, 'pendente')),
+    ...(sincronizacao.transferidos || []).map((item) => montar(item, 'transferido')),
+    ...(sincronizacao.cancelados || []).map((item) => montar(item, 'cancelado'))
+  ]
+  if (registros.length) {
+    const { error } = await (supabase as any).from('lancamentos_pix').upsert(registros, { onConflict: 'id' })
+    if (error) throw error
+  }
+  const removidos = (sincronizacao.removidosIds || []).filter(Boolean)
+  if (removidos.length) {
+    const { error } = await (supabase as any).from('lancamentos_pix').delete().eq('usuario_id', usuarioId).in('id', removidos)
+    if (error) throw error
+  }
 }
 
 // ==========================================
