@@ -26,8 +26,31 @@ type TorneioAgenda = {
 }
 
 const dataISO = (data: Date) => `${data.getFullYear()}-${String(data.getMonth() + 1).padStart(2, '0')}-${String(data.getDate()).padStart(2, '0')}`
-const dataHoje = () => dataISO(new Date())
-const dataMaisDias = (dias: number) => { const data = new Date(); data.setDate(data.getDate() + dias); return dataISO(data) }
+// Data e hora atuais no fuso de São Paulo, independente do fuso do aparelho.
+function agoraSaoPaulo() {
+  try {
+    const partes = Object.fromEntries(new Intl.DateTimeFormat('en-CA', { timeZone: 'America/Sao_Paulo', year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', hourCycle: 'h23' })
+      .formatToParts(new Date()).map((parte) => [parte.type, parte.value]))
+    if (partes.year && partes.month && partes.day && partes.hour && partes.minute) return { data: `${partes.year}-${partes.month}-${partes.day}`, hora: `${partes.hour}:${partes.minute}` }
+  } catch {
+    // Sem suporte a fuso horário: usa o relógio local.
+  }
+  const agora = new Date()
+  return { data: dataISO(agora), hora: `${String(agora.getHours()).padStart(2, '0')}:${String(agora.getMinutes()).padStart(2, '0')}` }
+}
+const dataHoje = () => agoraSaoPaulo().data
+const dataMaisDias = (dias: number) => somarDias(dataHoje(), dias)
+
+// Torneio encerrado = o horário do late (ou do início, se não houver late) já passou em São Paulo.
+// Late menor que o início (ex.: início 20:00, late 00:15) cai no dia seguinte.
+function torneioEncerrado(torneio: { data: string; hora_inicio?: string | null; hora_late?: string | null }, agora: { data: string; hora: string }) {
+  const inicio = torneio.hora_inicio ? String(torneio.hora_inicio).slice(0, 5) : ''
+  const late = torneio.hora_late ? String(torneio.hora_late).slice(0, 5) : ''
+  const limite = late || inicio
+  if (!limite) return torneio.data < agora.data
+  const dataLimite = late && inicio && late < inicio ? somarDias(torneio.data, 1) : torneio.data
+  return `${dataLimite} ${limite}` <= `${agora.data} ${agora.hora}`
+}
 const horaCurta = (valor?: string | null) => valor ? String(valor).slice(0, 5) : '—'
 const moeda = (valor?: number | string | null) => valor === null || valor === undefined || valor === ''
   ? '—'
@@ -46,8 +69,8 @@ const ATALHOS: { id: AtalhoId; rotulo: string }[] = [
 function intervaloDoAtalho(id: AtalhoId): [string, string] {
   if (id === 'hoje') return [dataHoje(), dataHoje()]
   if (id === 'amanha') return [dataMaisDias(1), dataMaisDias(1)]
-  if (id === '7d') return [dataHoje(), dataMaisDias(6)]
-  return [dataHoje(), dataMaisDias(30)]
+  if (id === '7d') return [dataMaisDias(-1), dataMaisDias(6)]
+  return [dataMaisDias(-1), dataMaisDias(30)]
 }
 
 function somarDias(data: string, dias: number) {
@@ -106,6 +129,29 @@ function corComOpacidade(cor: string, opacidade: number) {
   return `rgba(${vermelho}, ${verde}, ${azul}, ${opacidade})`
 }
 
+const COR_ENCERRADO = '#9AA39E'
+const COR_SEM_ADDON = '#B45309'
+
+function torneioSemAddon(torneio: { addon_valor?: number | string | null }) {
+  const valor = torneio.addon_valor
+  return valor === null || valor === undefined || valor === '' || Number(valor) === 0
+}
+
+function BotaoEncerrados({ rotulo, abrir, onPress, onOcultar }: { rotulo: string; abrir: boolean; onPress: () => void; onOcultar?: () => void }) {
+  const principal = <TouchableOpacity accessibilityRole="button" onPress={onPress} style={[styles.encerradosButton, onOcultar && styles.encerradosButtonFlex]}>
+    <Ionicons name={abrir ? 'add-circle-outline' : 'remove-circle-outline'} size={17} color={colors.primary} />
+    <Text numberOfLines={1} style={styles.encerradosButtonText}>{rotulo}</Text>
+  </TouchableOpacity>
+  if (!onOcultar) return principal
+  return <View style={styles.encerradosRow}>
+    {principal}
+    <TouchableOpacity accessibilityRole="button" onPress={onOcultar} style={[styles.encerradosButton, styles.encerradosButtonFlex]}>
+      <Ionicons name="remove-circle-outline" size={17} color={colors.primary} />
+      <Text numberOfLines={1} style={styles.encerradosButtonText}>Ocultar encerrados</Text>
+    </TouchableOpacity>
+  </View>
+}
+
 function corClara(cor: string) {
   const hex = cor.replace('#', '')
   if (!/^[\da-fA-F]{6}$/.test(hex)) return false
@@ -145,6 +191,7 @@ function cortar(texto: string, limite: number) {
 }
 
 function svgDoDia(grupo: { rotulo: string; torneios: TorneioAgenda[] }) {
+  const agoraImagem = agoraSaoPaulo()
   const largura = 1080
   const margem = 24
   const larguraCartao = largura - margem * 2
@@ -161,7 +208,7 @@ function svgDoDia(grupo: { rotulo: string; torneios: TorneioAgenda[] }) {
   const cartoes = grupo.torneios.map((torneio, indice) => {
     const y = topo + indice * (alturaCartao + espaco)
     const x = margem
-    const cor = corDoClube(torneio.clube_nome.toLowerCase(), torneio.clube_cor)
+    const cor = torneioEncerrado(torneio, agoraImagem) ? COR_ENCERRADO : corDoClube(torneio.clube_nome.toLowerCase(), torneio.clube_cor)
     const clara = corClara(cor)
     const corTexto = clara ? '#1F2622' : '#FFFFFF'
     const corSuave = clara ? 'rgba(31,38,34,0.72)' : 'rgba(255,255,255,0.8)'
@@ -195,8 +242,8 @@ function svgDoDia(grupo: { rotulo: string; torneios: TorneioAgenda[] }) {
       + `<path d="M${xDireita} ${y + 0.5}H${x + larguraCartao - r}A${r - 0.5} ${r - 0.5} 0 0 1 ${x + larguraCartao - 0.5} ${y + r}V${y + alturaCartao - r}A${r - 0.5} ${r - 0.5} 0 0 1 ${x + larguraCartao - r} ${y + alturaCartao - 0.5}H${xDireita}Z" fill="#FAF8F1"/>`
       + texto(x + larguraCartao - 22, y + 34, 'GARANTIDO', 13, 800, '#718078', 'end', ' letter-spacing="1.5"')
       + texto(x + larguraCartao - 22, y + 76, garantidoCurto(torneio.garantido).replace(/^GTD\s*/, ''), 38, 800, '#173F35', 'end')
-      + texto(x + larguraCartao - 22, y + 105, 'BUY-IN + ADD-ON', 12, 800, '#718078', 'end', ' letter-spacing="1"')
-      + texto(x + larguraCartao - 22, y + 127, moeda(torneio.buyin_total), 19, 800, '#29332F', 'end')
+      + texto(x + larguraCartao - 22, y + 105, torneioSemAddon(torneio) ? 'BUY-IN' : 'BUY-IN + ADD-ON', 12, 800, torneioSemAddon(torneio) ? COR_SEM_ADDON : '#718078', 'end', ' letter-spacing="1"')
+      + texto(x + larguraCartao - 22, y + 127, moeda(torneio.buyin_total), 19, 800, torneioSemAddon(torneio) ? COR_SEM_ADDON : '#29332F', 'end')
 
     return fundo + direita + late + nome + selo + custosSvg
   }).join('')
@@ -220,7 +267,7 @@ function textoDoDia(grupo: { rotulo: string; torneios: TorneioAgenda[] }) {
     if (torneio.addon_valor !== null && torneio.addon_valor !== undefined) linhas.push(`Add-on: ${moeda(torneio.addon_valor)}`)
     if (torneio.taxa_valor !== null && torneio.taxa_valor !== undefined) linhas.push(`Taxa: ${moeda(torneio.taxa_valor)}`)
     if (torneio.bonus_chip_valor !== null && torneio.bonus_chip_valor !== undefined) linhas.push(`Bônus chip: ${moeda(torneio.bonus_chip_valor)}`)
-    linhas.push(`💰 Total (buy-in + add-on): ${moeda(torneio.buyin_total)}`, '')
+    linhas.push(torneioSemAddon(torneio) ? `💰 Buy-in (sem add-on): ${moeda(torneio.buyin_total)}` : `💰 Total (buy-in + add-on): ${moeda(torneio.buyin_total)}`, '')
   }
   return linhas.join('\n').trim()
 }
@@ -242,12 +289,17 @@ export function PokerAgenda() {
   const duasColunas = desktop && larguraTela >= 1280
   const [clubes, setClubes] = useState<ClubeAgenda[]>([])
   const [torneios, setTorneios] = useState<TorneioAgenda[]>([])
-  const [dataDe, setDataDe] = useState(dataHoje())
+  const [dataDe, setDataDe] = useState(dataMaisDias(-1))
   const [dataAte, setDataAte] = useState(dataMaisDias(30))
   const [clubeId, setClubeId] = useState('')
   const [clubeMenuAberto, setClubeMenuAberto] = useState(false)
   const [periodo, setPeriodo] = useState<AtalhoId | 'periodo'>('30d')
   const [periodoAberto, setPeriodoAberto] = useState(false)
+  const [agora, setAgora] = useState(agoraSaoPaulo())
+  useEffect(() => {
+    const relogio = setInterval(() => setAgora(agoraSaoPaulo()), 60_000)
+    return () => clearInterval(relogio)
+  }, [])
   const [carregando, setCarregando] = useState(true)
   const [erro, setErro] = useState('')
   const [textoAgenda, setTextoAgenda] = useState('')
@@ -310,7 +362,7 @@ export function PokerAgenda() {
       setErro('')
       try {
         await carregarClubes()
-        await carregarTorneios(dataHoje(), dataMaisDias(30), '')
+        await carregarTorneios(dataMaisDias(-1), dataMaisDias(30), '')
       } catch (error: any) {
         if (ativa) setErro(error?.message || 'Não foi possível carregar a agenda de torneios.')
       } finally {
@@ -330,6 +382,29 @@ export function PokerAgenda() {
     }
     return [...porData.entries()].sort(([a], [b]) => a.localeCompare(b)).map(([data, itens]) => ({ data, rotulo: rotuloData(data), torneios: itens }))
   }, [torneios])
+
+
+  // Torneios encerrados ficam escondidos e abrem em 2 etapas pelo botão (+):
+  // 1º os de hoje cujo late já passou, depois os dos dias anteriores (ontem).
+  const [nivelEncerrados, setNivelEncerrados] = useState<0 | 1 | 2>(0)
+  useEffect(() => { setNivelEncerrados(0) }, [torneios])
+  const encerradosHoje = useMemo(() => torneios.filter((torneio) => torneio.data >= agora.data && torneioEncerrado(torneio, agora)).length, [torneios, agora])
+  const encerradosAntes = useMemo(() => torneios.filter((torneio) => torneio.data < agora.data && torneioEncerrado(torneio, agora)).length, [torneios, agora])
+  const soOntem = useMemo(() => torneios.every((torneio) => torneio.data >= agora.data || torneio.data === somarDias(agora.data, -1)), [torneios, agora])
+  const totalEncerrados = encerradosHoje + encerradosAntes
+  const torneioVisivel = useCallback((torneio: TorneioAgenda) => nivelEncerrados === 2 || !torneioEncerrado(torneio, agora) || (nivelEncerrados === 1 && torneio.data >= agora.data), [agora, nivelEncerrados])
+  const gruposVisiveis = useMemo(() => grupos
+    .map((grupo) => ({ ...grupo, visiveis: grupo.torneios.filter(torneioVisivel) }))
+    .filter((grupo) => grupo.visiveis.length), [grupos, torneioVisivel])
+  const dataBotaoEncerrados = totalEncerrados ? gruposVisiveis[0]?.data || '' : ''
+  const rotuloAntes = soOntem ? 'de ontem' : 'anteriores'
+  const botaoEncerrados: { rotulo: string; proximo: 0 | 1 | 2; abrir: boolean } = nivelEncerrados === 0
+    ? encerradosHoje
+      ? { rotulo: `Mostrar ${encerradosHoje} ${encerradosHoje === 1 ? 'encerrado' : 'encerrados'} de hoje`, proximo: 1, abrir: true }
+      : { rotulo: `Mostrar ${encerradosAntes} ${encerradosAntes === 1 ? 'torneio' : 'torneios'} ${rotuloAntes}`, proximo: 2, abrir: true }
+    : nivelEncerrados === 1 && encerradosAntes
+      ? { rotulo: `Mostrar ${encerradosAntes} ${rotuloAntes}`, proximo: 2, abrir: true }
+      : { rotulo: 'Ocultar encerrados', proximo: 0, abrir: false }
 
   function abrirTextoDia(grupo: (typeof grupos)[number]) {
     setTextoAgenda(textoDoDia(grupo))
@@ -470,11 +545,14 @@ export function PokerAgenda() {
 
     {erro ? <View style={styles.messageError}><Text style={styles.messageText}>{erro}</Text></View>
       : carregando ? <View style={styles.empty}><ActivityIndicator color={colors.primary} /><Text style={styles.emptyText}>Carregando torneios…</Text></View>
-        : grupos.length ? grupos.map((grupo) => <View key={grupo.data} style={styles.group}>
+        : grupos.length ? <>
+          {totalEncerrados && !gruposVisiveis.length ? <View style={styles.empty}><Text style={styles.emptyText}>Todos os torneios desse período já foram encerrados.</Text></View> : null}
+          {totalEncerrados && !gruposVisiveis.length ? <BotaoEncerrados rotulo={botaoEncerrados.rotulo} abrir={botaoEncerrados.abrir} onPress={() => setNivelEncerrados(botaoEncerrados.proximo)} onOcultar={nivelEncerrados > 0 && botaoEncerrados.abrir ? () => setNivelEncerrados(0) : undefined} /> : null}
+          {gruposVisiveis.map((grupo) => <View key={grupo.data} style={styles.group}>
           <View style={styles.groupHeading}>
             <View style={[styles.groupTitleRow, !desktop && styles.groupTitleRowMobile]}>
               <Text numberOfLines={1} style={[styles.groupTitle, !desktop && styles.groupTitleMobile]}>{grupo.rotulo}</Text>
-              <Text style={styles.groupCount}>{grupo.torneios.length} {grupo.torneios.length === 1 ? 'torneio' : 'torneios'}</Text>
+              <View style={styles.groupCountPill}><Text style={styles.groupCount}>{grupo.torneios.length} {grupo.torneios.length === 1 ? 'torneio' : 'torneios'}</Text></View>
             </View>
             <View style={styles.dayActions}>
               <TouchableOpacity accessibilityRole="button" accessibilityLabel="Gerar imagem do dia" onPress={() => void gerarImagemDia(grupo)} style={[styles.shareButton, !desktop && styles.shareButtonIcon]}>
@@ -486,9 +564,11 @@ export function PokerAgenda() {
             </View>
           </View>
           {statusAcao && grupoAcao === grupo.data && !textoAgendaAberto ? <Text accessibilityRole="status" style={styles.actionStatus}>{statusAcao}</Text> : null}
+          {grupo.data === dataBotaoEncerrados ? <BotaoEncerrados rotulo={botaoEncerrados.rotulo} abrir={botaoEncerrados.abrir} onPress={() => setNivelEncerrados(botaoEncerrados.proximo)} onOcultar={nivelEncerrados > 0 && botaoEncerrados.abrir ? () => setNivelEncerrados(0) : undefined} /> : null}
           <View style={[styles.cards, duasColunas && styles.cardsGrid]}>
-            {grupo.torneios.map((torneio) => {
-              const cor = corDoClube(torneio.clube_nome.toLowerCase(), torneio.clube_cor)
+            {grupo.visiveis.map((torneio) => {
+              const encerrado = torneioEncerrado(torneio, agora)
+              const cor = encerrado ? COR_ENCERRADO : corDoClube(torneio.clube_nome.toLowerCase(), torneio.clube_cor)
               const custos = custosDoTorneio(torneio)
               const corTexto = corClara(cor) ? '#1F2622' : '#FFFFFF'
               const corSuave = corClara(cor) ? 'rgba(31, 38, 34, 0.7)' : 'rgba(255, 255, 255, 0.78)'
@@ -496,12 +576,13 @@ export function PokerAgenda() {
                 <Text style={styles.gtdLabel}>GTD</Text>
                 <Text numberOfLines={1} style={[styles.gtdValue, desktop && styles.gtdValueDesktop]}>{garantidoCurto(torneio.garantido).replace(/^GTD\s*/, '')}</Text>
               </View>
-              const total = <View style={[styles.totalBox, desktop && styles.totalBoxDesktop]}>
-                <Text style={styles.totalLabel}>Buy-in + Add-on</Text>
-                <Text numberOfLines={1} style={[styles.totalValue, desktop && styles.totalValueDesktop]}>{moeda(torneio.buyin_total)}</Text>
+              const semAddon = torneioSemAddon(torneio)
+              const total = <View style={[styles.totalBox, desktop && styles.totalBoxDesktop, semAddon && styles.semAddonBox]}>
+                <Text style={[styles.totalLabel, semAddon && styles.semAddonText]}>{semAddon ? 'Buy-in' : 'Buy-in + Add-on'}</Text>
+                <Text numberOfLines={1} style={[styles.totalValue, desktop && styles.totalValueDesktop, semAddon && styles.semAddonText]}>{moeda(torneio.buyin_total)}</Text>
               </View>
               const abrirDetalhe = () => { retornoDaAgendaPendente = true; navigation.navigate('DetalheTorneio', { torneioId: torneio.id }) }
-              if (!desktop) return <TouchableOpacity key={torneio.id} accessibilityRole="button" accessibilityLabel={`Abrir detalhes de ${torneio.nome}`} onPress={abrirDetalhe} style={[styles.card, styles.cardMobile]}>
+              if (!desktop) return <TouchableOpacity key={torneio.id} accessibilityRole="button" accessibilityLabel={`Abrir detalhes de ${torneio.nome}`} onPress={abrirDetalhe} style={[styles.card, styles.cardMobile, encerrado && styles.cardEncerrado]}>
                 <View style={[styles.timeBox, styles.timeBoxMobile, { backgroundColor: cor }]}>
                   <View style={[styles.clubSidePill, { backgroundColor: corTexto }]}>
                     <Text numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.7} style={[styles.clubSideName, { color: cor }]}>{torneio.clube_nome}</Text>
@@ -518,9 +599,9 @@ export function PokerAgenda() {
                       <Text numberOfLines={1} style={[styles.gtdValue, styles.valueMobileSize]}>{garantidoCurto(torneio.garantido).replace(/^GTD\s*/, '')}</Text>
                     </View>
                     <View style={styles.valuesBoxDivider} />
-                    <View style={styles.valueColMobile}>
-                      <Text style={styles.totalLabel}>Buy-in + Add-on</Text>
-                      <Text numberOfLines={1} style={[styles.totalValue, styles.valueMobileSize]}>{moeda(torneio.buyin_total)}</Text>
+                    <View style={[styles.valueColMobile, semAddon && styles.semAddonBox, semAddon && styles.semAddonBoxMobile]}>
+                      <Text style={[styles.totalLabel, semAddon && styles.semAddonText]}>{semAddon ? 'Buy-in' : 'Buy-in + Add-on'}</Text>
+                      <Text numberOfLines={1} style={[styles.totalValue, styles.valueMobileSize, semAddon && styles.semAddonText]}>{moeda(torneio.buyin_total)}</Text>
                     </View>
                   </View>
                   <Text numberOfLines={1} ellipsizeMode="tail" style={[styles.costLineMobile, styles.textCenter]}>
@@ -533,7 +614,7 @@ export function PokerAgenda() {
                   </Text>
                 </View>
               </TouchableOpacity>
-              return <TouchableOpacity key={torneio.id} accessibilityRole="button" accessibilityLabel={`Abrir detalhes de ${torneio.nome}`} onPress={abrirDetalhe} style={[styles.card, duasColunas && styles.cardGrid, { borderLeftColor: cor }]}>
+              return <TouchableOpacity key={torneio.id} accessibilityRole="button" accessibilityLabel={`Abrir detalhes de ${torneio.nome}`} onPress={abrirDetalhe} style={[styles.card, duasColunas && styles.cardGrid, encerrado && styles.cardEncerrado, { borderLeftColor: cor }]}>
                 <View style={[styles.timeBox, desktop && styles.timeBoxDesktop, { backgroundColor: cor }]}>
                   <Text style={[styles.lateTag, { color: corSuave }]}>LATE</Text>
                   <Text style={[styles.timeValue, desktop && styles.timeValueDesktop, { color: corTexto }]}>{horaCurta(torneio.hora_late)}</Text>
@@ -558,7 +639,8 @@ export function PokerAgenda() {
               </TouchableOpacity>
             })}
           </View>
-        </View>)
+        </View>)}
+        </>
           : <View style={styles.empty}><Ionicons name="calendar-clear-outline" size={25} color={colors.muted} /><Text style={styles.emptyText}>Nenhum torneio encontrado nesse período.</Text></View>}
 
     <Modal transparent visible={textoAgendaAberto} animationType="fade" onRequestClose={() => setTextoAgendaAberto(false)}>
@@ -615,20 +697,26 @@ const styles = {
   applyButtonDisabled: { opacity: 0.7 },
   applyButtonText: { color: '#fff', fontSize: 11, fontWeight: '800' as const },
   group: { gap: 8, marginTop: 4 },
-  groupHeading: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 8, marginTop: 4 } as const,
+  groupHeading: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 8, marginTop: 8, paddingLeft: 10, borderLeftWidth: 4, borderLeftColor: colors.primary } as const,
   dayActions: { flexDirection: 'row', alignItems: 'center', flexShrink: 0, gap: 7 } as const,
-  groupTitle: { color: colors.textSecondary, fontSize: 13, fontWeight: '800' as const, textTransform: 'uppercase' as const, letterSpacing: 0.4 },
+  groupTitle: { color: colors.primary, fontSize: 16, fontWeight: '900' as const, textTransform: 'uppercase' as const, letterSpacing: 0.4 },
   actionStatus: { color: colors.muted, fontSize: 11, paddingVertical: 3 } as const,
   shareButton: { flexDirection: 'row', alignItems: 'center', gap: 5, paddingHorizontal: 8, paddingVertical: 5, borderRadius: 8, borderWidth: 1, borderColor: colors.border, backgroundColor: colors.surface } as const,
   shareButtonText: { color: colors.primary, fontSize: 10, fontWeight: '700' as const },
-  groupTitleRow: { flexDirection: 'row', alignItems: 'baseline', gap: 8, flexShrink: 1 } as const,
-  groupTitleRowMobile: { flex: 1, minWidth: 0, flexDirection: 'column', alignItems: 'flex-start', gap: 1 } as const,
-  groupTitleMobile: { fontSize: 12, letterSpacing: 0.2 } as const,
+  groupTitleRow: { flexDirection: 'row', alignItems: 'center', gap: 10, flexShrink: 1 } as const,
+  groupTitleRowMobile: { flex: 1, minWidth: 0, flexDirection: 'column', alignItems: 'flex-start', gap: 4 } as const,
+  groupTitleMobile: { fontSize: 14, letterSpacing: 0.2 } as const,
+  groupCountPill: { paddingHorizontal: 9, paddingVertical: 2, borderRadius: 20, backgroundColor: colors.primary } as const,
   shareButtonIcon: { width: 36, height: 36, paddingHorizontal: 0, paddingVertical: 0, justifyContent: 'center', borderRadius: 18 } as const,
-  groupCount: { color: colors.muted, fontSize: 11, fontWeight: '600' as const },
+  groupCount: { color: '#FFFFFF', fontSize: 11, fontWeight: '800' as const },
   cards: { gap: 6 },
   cardsGrid: { flexDirection: 'row', flexWrap: 'wrap', justifyContent: 'space-between', columnGap: 0, rowGap: 6 } as const,
   cardMobile: { height: 122 } as const,
+  encerradosButton: { flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 6, height: 36, borderWidth: 1, borderStyle: 'dashed', borderColor: colors.borderFocus, borderRadius: 10, backgroundColor: colors.primaryLight } as const,
+  encerradosRow: { flexDirection: 'row', gap: 8 } as const,
+  encerradosButtonFlex: { flex: 1, minWidth: 0, paddingHorizontal: 6 } as const,
+  encerradosButtonText: { color: colors.primary, fontSize: 12, fontWeight: '700' as const },
+  cardEncerrado: { opacity: 0.55, backgroundColor: '#F1F2F0' } as const,
   timeBoxMobile: { width: 90, gap: 1, paddingVertical: 8, paddingHorizontal: 5 } as const,
   clubSidePill: { maxWidth: '100%', marginBottom: 5, paddingHorizontal: 5, paddingVertical: 3, borderRadius: 6 } as const,
   clubSideName: { fontSize: 12, lineHeight: 14, fontWeight: '900' as const, textAlign: 'center' as const },
@@ -664,6 +752,9 @@ const styles = {
   gtdValue: { color: colors.primary, fontSize: 16, fontWeight: '800' as const },
   gtdValueDesktop: { fontSize: 22 } as const,
   totalBox: { alignItems: 'flex-end', gap: 1 } as const,
+  semAddonBox: { backgroundColor: '#FDEFD9' } as const,
+  semAddonBoxMobile: { marginVertical: -4, marginRight: 2, paddingVertical: 4, borderRadius: 8 } as const,
+  semAddonText: { color: COR_SEM_ADDON } as const,
   totalBoxDesktop: { width: 128, justifyContent: 'center', paddingHorizontal: 14, borderLeftWidth: 1, borderLeftColor: colors.border, backgroundColor: '#FAF8F1' } as const,
   totalLabel: { color: colors.muted, fontSize: 9, fontWeight: '800' as const, textTransform: 'uppercase' as const, letterSpacing: 0.4 },
   totalValue: { color: colors.text, fontSize: 14, fontWeight: '800' as const },

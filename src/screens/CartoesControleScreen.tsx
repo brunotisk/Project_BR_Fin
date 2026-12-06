@@ -26,6 +26,10 @@ import {
   LancamentoPixSimulador,
   LocalPokerConfig,
   carregarConfiguracoesLocaisPoker,
+  carregarHistoricoLancamentosPix,
+  zerarHistoricoLancamentosPix,
+  erroTabelaPixAusente,
+  RegistroHistoricoPix,
   salvarSimuladorCaixa,
   sincronizarConfiguracoesLocaisPoker,
   sincronizarLancamentosPix,
@@ -56,6 +60,30 @@ function formatarDataControle(valor: string) {
   if (!iso) return valor
   return `${iso[3]}/${MESES_ABREVIADOS_CONTROLE[Number(iso[2]) - 1]}/${iso[1]}`
 }
+
+/** Instante ISO → "YYYY-MM-DD" em America/Sao_Paulo. */
+function dataSPDeInstante(instante: string | null | undefined) {
+  if (!instante) return ''
+  const data = new Date(instante)
+  if (Number.isNaN(data.getTime())) return ''
+  const partes = new Intl.DateTimeFormat('en-CA', { timeZone: 'America/Sao_Paulo', year: 'numeric', month: '2-digit', day: '2-digit' }).formatToParts(data)
+  const parte = (tipo: string) => partes.find((item) => item.type === tipo)?.value || '01'
+  return `${parte('year')}-${parte('month')}-${parte('day')}`
+}
+
+/** Instante ISO → "04/12 14:32" em America/Sao_Paulo. */
+function formatarConfirmacaoPix(instante: string | null | undefined) {
+  if (!instante) return ''
+  const data = new Date(instante)
+  if (Number.isNaN(data.getTime())) return ''
+  return new Intl.DateTimeFormat('pt-BR', { timeZone: 'America/Sao_Paulo', day: '2-digit', month: '2-digit', year: '2-digit', hour: '2-digit', minute: '2-digit' }).format(data)
+}
+
+const STATUS_PIX_VISUAL = {
+  pendente: { rotulo: 'Pendente', cor: '#B45309', fundo: '#FEF3C7' },
+  transferido: { rotulo: 'Na conta', cor: '#15803D', fundo: '#DCFCE7' },
+  cancelado: { rotulo: 'Cancelado', cor: '#64748B', fundo: '#F1F5F9' }
+} as const
 
 /** "2026-12-04" → "04/12". */
 function formatarDiaMesNumerico(valor: string) {
@@ -168,7 +196,7 @@ export function CartoesControleScreen() {
   const [novoPixDescricao, setNovoPixDescricao] = useState('')
   const [novoPixValor, setNovoPixValor] = useState('')
   // Novo PIX: no modo "clube" a descrição é montada com data + clube (ex.: "04/12 - H2").
-  const [modoPix, setModoPix] = useState<'clube' | 'manual'>('clube')
+  const [modoPix, setModoPix] = useState<'clube' | 'manual' | null>(null)
   const [novoPixData, setNovoPixData] = useState(() => hojeControleSP())
   const [novoPixClube, setNovoPixClube] = useState<string | null>(null)
   const [clubesPix, setClubesPix] = useState<LocalPokerConfig[]>(() => carregarConfiguracoesLocaisPoker())
@@ -177,6 +205,12 @@ export function CartoesControleScreen() {
   // Mudanças ainda não gravadas na tabela lancamentos_pix (vão junto com "Salvar").
   const [pixTransferidosPendentes, setPixTransferidosPendentes] = useState<LancamentoPixSimulador[]>([])
   const [pixRemovidosIds, setPixRemovidosIds] = useState<string[]>([])
+  const [historicoPixAberto, setHistoricoPixAberto] = useState(false)
+  const [historicoPix, setHistoricoPix] = useState<RegistroHistoricoPix[]>([])
+  const [carregandoHistoricoPix, setCarregandoHistoricoPix] = useState(false)
+  const [erroHistoricoPix, setErroHistoricoPix] = useState('')
+  const [mesHistoricoPix, setMesHistoricoPix] = useState<string | null>(null)
+  const [zerandoHistoricoPix, setZerandoHistoricoPix] = useState(false)
   const [seletorCartoesAberto, setSeletorCartoesAberto] = useState(false)
   const [listaPixAberta, setListaPixAberta] = useState(false)
   const [salvandoSimulador, setSalvandoSimulador] = useState(false)
@@ -577,7 +611,13 @@ export function CartoesControleScreen() {
   }
 
   const descricaoClubePix = novoPixClube ? `${formatarDiaMesNumerico(novoPixData)} - ${novoPixClube}` : ''
-  const podeAdicionarPix = !!valorNumericoEntrada(novoPixValor) && (modoPix === 'manual' || !!novoPixClube)
+  const podeAdicionarPix = !!valorNumericoEntrada(novoPixValor) && (modoPix === 'manual' || (modoPix === 'clube' && !!novoPixClube))
+
+  // Começa em "Nenhum" (box fechado); Clube ou Manual abrem o box correspondente.
+  const escolherModoPix = (modo: 'clube' | 'manual' | null) => {
+    setModoPix(modo)
+    setCalendarioPixAberto(false)
+  }
 
   const adicionarLancamentoPix = () => {
     const valor = valorNumericoEntrada(novoPixValor)
@@ -590,6 +630,54 @@ export function CartoesControleScreen() {
     setNovoPixValor('')
     setCalendarioPixAberto(false)
   }
+
+  const abrirHistoricoPix = async () => {
+    setHistoricoPixAberto(true)
+    setMesHistoricoPix(null)
+    setErroHistoricoPix('')
+    setCarregandoHistoricoPix(true)
+    try {
+      setHistoricoPix(await carregarHistoricoLancamentosPix())
+    } catch (erro: any) {
+      setHistoricoPix([])
+      const mensagem = String(erro?.message || '')
+      setErroHistoricoPix(erroTabelaPixAusente(erro)
+        ? 'O histórico de PIX ainda não está ativo no banco. Aplique a migration de lançamentos PIX e atualize as permissões (npm run nhost:metadata) para começar a gravar.'
+        : mensagem || 'Não foi possível carregar o histórico.')
+    } finally {
+      setCarregandoHistoricoPix(false)
+    }
+  }
+
+  const quantidadeHistoricoEncerrado = historicoPix.filter((registro) => registro.status !== 'pendente').length
+
+  const zerarHistoricoPix = async () => {
+    if (zerandoHistoricoPix || quantidadeHistoricoEncerrado === 0) return
+    const confirmado = await confirmar(
+      'Zerar histórico de PIX?',
+      `${quantidadeHistoricoEncerrado} lançamento(s) já levados para a conta ou cancelados serão apagados do banco. Os PIX pendentes do simulador continuam. Essa ação não pode ser desfeita.`,
+      'Zerar histórico',
+      true
+    )
+    if (!confirmado) return
+    setZerandoHistoricoPix(true)
+    try {
+      await zerarHistoricoLancamentosPix()
+      setHistoricoPix((atuais) => atuais.filter((registro) => registro.status === 'pendente'))
+      setMesHistoricoPix(null)
+      notify('Histórico zerado', 'Os lançamentos PIX encerrados foram apagados.')
+    } catch (erro: any) {
+      notify('Erro ao zerar histórico', erro?.message || 'Não foi possível apagar o histórico de PIX.')
+    } finally {
+      setZerandoHistoricoPix(false)
+    }
+  }
+
+  // Mês do PIX: a data escolhida no lançamento, ou o dia em que foi criado.
+  const mesDoRegistroPix = (registro: RegistroHistoricoPix) => (registro.data || dataSPDeInstante(registro.criado_em)).slice(0, 7)
+  const mesesHistoricoPix = Array.from(new Set(historicoPix.map(mesDoRegistroPix).filter(Boolean))).sort().reverse()
+  const historicoPixFiltrado = mesHistoricoPix ? historicoPix.filter((registro) => mesDoRegistroPix(registro) === mesHistoricoPix) : historicoPix
+  const totalHistoricoPixFiltrado = somarLancamentosPix(historicoPixFiltrado.filter((registro) => registro.status !== 'cancelado'))
 
   const abrirCalendarioPix = () => {
     if (!calendarioPixAberto) setMesCalendarioPix(novoPixData.slice(0, 7))
@@ -634,7 +722,8 @@ export function CartoesControleScreen() {
     // Só os lançamentos PIX marcados saem; os demais continuam no simulador.
     // No banco eles ficam como "transferido" ao salvar o simulador.
     if (algumPixSelecionado) {
-      setPixTransferidosPendentes((atuais) => [...atuais, ...lancamentosPixSelecionados])
+      const confirmadoEm = new Date().toISOString()
+      setPixTransferidosPendentes((atuais) => [...atuais, ...lancamentosPixSelecionados.map((item) => ({ ...item, transferido_em: confirmadoEm }))])
       setLancamentosPix((atuais) => atuais.filter((item) => !idsPixSelecionados.has(item.id)))
     }
     setFontesSelecionadasSimulador([])
@@ -670,13 +759,15 @@ export function CartoesControleScreen() {
     try {
       await salvarSimuladorCaixa(atualizado)
       setSimulador(atualizado)
+      // O histórico é um extra: se falhar, o simulador (e a movimentação para a conta) já foi salvo.
+      let avisoHistoricoPix = ''
       try {
         await sincronizarLancamentosPix({ pendentes: lancamentosPix, transferidos: pixTransferidosPendentes, removidosIds: pixRemovidosIds })
         setPixTransferidosPendentes([])
         setPixRemovidosIds([])
       } catch (erroPix: any) {
-        notify('PIX não gravado no histórico', `O simulador foi salvo, mas os lançamentos PIX não entraram na tabela: ${erroPix?.message || 'erro desconhecido'}`)
-        return
+        if (erroTabelaPixAusente(erroPix)) console.warn('Histórico de PIX ainda não ativo no banco:', erroPix?.message)
+        else avisoHistoricoPix = ` O histórico de PIX não foi gravado: ${erroPix?.message || 'erro desconhecido'}`
       }
       setValoresAnterioresSimulador({
         valor_contas: String(atualizado.valor_contas || ''),
@@ -684,7 +775,7 @@ export function CartoesControleScreen() {
         valor_conta_corrente: String(atualizado.valor_conta_corrente || ''),
         valor_salario: String(atualizado.valor_salario || '')
       })
-      notify('Simulador salvo', 'Os dados foram gravados no simulador único.')
+      notify('Simulador salvo', `Os dados foram gravados no simulador único.${avisoHistoricoPix}`)
     } catch (erro: any) {
       notify('Erro ao salvar simulador', erro?.message || 'Não foi possível gravar os dados no banco.')
     } finally {
@@ -992,6 +1083,11 @@ export function CartoesControleScreen() {
                       {lancamentosPix.length > 0 ? `${lancamentosPix.length} lançamento(s)` : 'toque para adicionar'}
                     </Text>
                   </TouchableOpacity>
+                  {/* No computador fica sempre na linha; no celular aparece dentro da lista aberta. */}
+                  {desktop && <TouchableOpacity accessibilityRole="button" accessibilityLabel="Ver histórico de lançamentos PIX" hitSlop={{ top: 6, bottom: 6, left: 6, right: 6 }} style={styles.simulatorPixHistoryButton} onPress={() => void abrirHistoricoPix()}>
+                    <Ionicons name="time-outline" size={14} color={colors.primary} />
+                    <Text style={styles.simulatorPixHistoryButtonText}>Histórico</Text>
+                  </TouchableOpacity>}
                 </View>
                 <View style={styles.simulatorInputCurrencyWrap} accessibilityLabel={`${campo.titulo}: ${formatarMoedaSimulador(totalPixSimulador)}`}>
                   <Text style={styles.simulatorInputCurrency}>R$</Text>
@@ -1000,6 +1096,13 @@ export function CartoesControleScreen() {
                 </View>
               </View>
               {listaPixAberta && <View style={[styles.simulatorExpandPanel, styles.simulatorExpandPanelPix, !desktop && styles.simulatorExpandPanelMobile, { borderLeftColor: '#D97706' }]}>
+                {!desktop && <View style={styles.simulatorPixPanelHeader}>
+                  <Text style={styles.simulatorPixFormTitle}>Pendentes</Text>
+                  <TouchableOpacity accessibilityRole="button" accessibilityLabel="Ver histórico de lançamentos PIX" style={styles.simulatorPixHistoryButton} onPress={() => void abrirHistoricoPix()}>
+                    <Ionicons name="time-outline" size={14} color={colors.primary} />
+                    <Text style={styles.simulatorPixHistoryButtonText}>Histórico</Text>
+                  </TouchableOpacity>
+                </View>}
                 {lancamentosPix.map((lancamento) => {
                   const marcado = idsPixSelecionados.has(lancamento.id)
                   return (
@@ -1028,109 +1131,121 @@ export function CartoesControleScreen() {
                   )
                 })}
                 <View style={styles.simulatorPixFormTop}>
+                  <Text style={styles.simulatorPixFormTitle}>Novo PIX</Text>
                   <View style={styles.simulatorPixModeSwitch}>
-                    {([['clube', 'Clube'], ['manual', 'Manual']] as const).map(([valor, rotulo]) => (
+                    {([[null, 'Nenhum'], ['clube', 'Clube'], ['manual', 'Manual']] as const).map(([valor, rotulo]) => (
                       <TouchableOpacity
-                        key={valor}
+                        key={valor || 'nenhum'}
                         accessibilityRole="radio"
                         accessibilityState={{ checked: modoPix === valor }}
-                        accessibilityLabel={`Descrição do PIX: ${rotulo}`}
+                        accessibilityLabel={`Novo PIX: ${rotulo}`}
                         style={[styles.simulatorPixModeOption, modoPix === valor && styles.simulatorPixModeOptionActive]}
-                        onPress={() => setModoPix(valor)}
+                        onPress={() => escolherModoPix(valor)}
                       >
                         <Text style={[styles.simulatorPixModeText, modoPix === valor && styles.simulatorPixModeTextActive]}>{rotulo}</Text>
                       </TouchableOpacity>
                     ))}
                   </View>
-                  <TouchableOpacity
-                    accessibilityRole="button"
-                    accessibilityLabel={`Data do novo PIX: ${formatarDataControle(novoPixData)}`}
-                    accessibilityState={{ expanded: calendarioPixAberto }}
-                    style={[styles.simulatorPixDateChip, calendarioPixAberto && styles.simulatorPixDateChipActive]}
-                    onPress={abrirCalendarioPix}
-                  >
-                    <Ionicons name="calendar-outline" size={14} color={colors.primary} />
-                    <Text style={styles.simulatorPixDateText}>{formatarDiaMesNumerico(novoPixData)}</Text>
-                  </TouchableOpacity>
                 </View>
-                {calendarioPixAberto && <View style={[styles.calendarPanel, styles.simulatorPixCalendar]}>
-                  <View style={styles.calendarHeader}>
-                    <TouchableOpacity accessibilityLabel="Mês anterior" style={styles.calendarNavButton} onPress={() => deslocarMesCalendarioPix(-1)}><Ionicons name="chevron-back" size={18} color={colors.primary} /></TouchableOpacity>
-                    <Text style={styles.calendarMonthTitle}>{NOMES_MESES_CONTROLE[Number(mesCalendarioPix.slice(5, 7)) - 1]} {mesCalendarioPix.slice(0, 4)}</Text>
-                    <TouchableOpacity accessibilityLabel="Próximo mês" style={styles.calendarNavButton} onPress={() => deslocarMesCalendarioPix(1)}><Ionicons name="chevron-forward" size={18} color={colors.primary} /></TouchableOpacity>
+                {!modoPix && <Text style={styles.simulatorPixModeHint}>Escolha Clube ou Manual para lançar um novo PIX.</Text>}
+                {modoPix && <View style={[styles.simulatorPixFormBox, modoPix === 'clube' ? styles.simulatorPixFormBoxClube : styles.simulatorPixFormBoxManual]}>
+                  <View style={styles.simulatorPixFormBoxHeader}>
+                    <View style={styles.simulatorPixFormBoxTitleRow}>
+                      <Ionicons name={modoPix === 'clube' ? 'business-outline' : 'create-outline'} size={14} color={colors.primary} />
+                      <Text style={styles.simulatorPixFormBoxTitle}>{modoPix === 'clube' ? 'Lançamento por clube' : 'Lançamento manual'}</Text>
+                    </View>
+                    <TouchableOpacity
+                      accessibilityRole="button"
+                      accessibilityLabel={`Data do novo PIX: ${formatarDataControle(novoPixData)}`}
+                      accessibilityState={{ expanded: calendarioPixAberto }}
+                      style={[styles.simulatorPixDateChip, calendarioPixAberto && styles.simulatorPixDateChipActive]}
+                      onPress={abrirCalendarioPix}
+                    >
+                      <Ionicons name="calendar-outline" size={14} color={colors.primary} />
+                      <Text style={styles.simulatorPixDateText}>{formatarDiaMesNumerico(novoPixData)}</Text>
+                    </TouchableOpacity>
                   </View>
-                  <View style={styles.calendarGrid}>
-                    {['D', 'S', 'T', 'Q', 'Q', 'S', 'S'].map((dia, indice) => <Text key={`pix-semana-${indice}`} style={styles.calendarWeekday}>{dia}</Text>)}
-                    {diasCalendarioPix.map((dia, indice) => {
-                      if (!dia) return <View key={`pix-vazio-${indice}`} style={styles.calendarDayEmpty} />
-                      const [ano, mes] = mesCalendarioPix.split('-')
-                      const data = `${ano}-${mes}-${String(dia).padStart(2, '0')}`
-                      const selecionado = novoPixData === data
-                      return <TouchableOpacity key={`pix-${data}`} accessibilityRole="button" accessibilityState={{ selected: selecionado }} style={[styles.calendarDayButton, selecionado && styles.calendarDayButtonSelected]} onPress={() => selecionarDataPix(dia)}><Text style={[styles.calendarDayText, selecionado && styles.calendarDayTextSelected]}>{dia}</Text></TouchableOpacity>
-                    })}
-                  </View>
-                  <View style={styles.calendarFooter}>
-                    <TouchableOpacity onPress={() => { const hoje = hojeControleSP(); setNovoPixData(hoje); setMesCalendarioPix(hoje.slice(0, 7)); setCalendarioPixAberto(false) }}><Text style={styles.calendarTodayText}>Selecionar hoje</Text></TouchableOpacity>
-                    <TouchableOpacity onPress={() => setCalendarioPixAberto(false)}><Text style={styles.calendarCloseText}>Fechar calendário</Text></TouchableOpacity>
+                  {calendarioPixAberto && <View style={[styles.calendarPanel, styles.simulatorPixCalendar]}>
+                    <View style={styles.calendarHeader}>
+                      <TouchableOpacity accessibilityLabel="Mês anterior" style={styles.calendarNavButton} onPress={() => deslocarMesCalendarioPix(-1)}><Ionicons name="chevron-back" size={18} color={colors.primary} /></TouchableOpacity>
+                      <Text style={styles.calendarMonthTitle}>{NOMES_MESES_CONTROLE[Number(mesCalendarioPix.slice(5, 7)) - 1]} {mesCalendarioPix.slice(0, 4)}</Text>
+                      <TouchableOpacity accessibilityLabel="Próximo mês" style={styles.calendarNavButton} onPress={() => deslocarMesCalendarioPix(1)}><Ionicons name="chevron-forward" size={18} color={colors.primary} /></TouchableOpacity>
+                    </View>
+                    <View style={styles.calendarGrid}>
+                      {['D', 'S', 'T', 'Q', 'Q', 'S', 'S'].map((dia, indice) => <Text key={`pix-semana-${indice}`} style={styles.calendarWeekday}>{dia}</Text>)}
+                      {diasCalendarioPix.map((dia, indice) => {
+                        if (!dia) return <View key={`pix-vazio-${indice}`} style={styles.calendarDayEmpty} />
+                        const [ano, mes] = mesCalendarioPix.split('-')
+                        const data = `${ano}-${mes}-${String(dia).padStart(2, '0')}`
+                        const selecionado = novoPixData === data
+                        return <TouchableOpacity key={`pix-${data}`} accessibilityRole="button" accessibilityState={{ selected: selecionado }} style={[styles.calendarDayButton, selecionado && styles.calendarDayButtonSelected]} onPress={() => selecionarDataPix(dia)}><Text style={[styles.calendarDayText, selecionado && styles.calendarDayTextSelected]}>{dia}</Text></TouchableOpacity>
+                      })}
+                    </View>
+                    <View style={styles.calendarFooter}>
+                      <TouchableOpacity onPress={() => { const hoje = hojeControleSP(); setNovoPixData(hoje); setMesCalendarioPix(hoje.slice(0, 7)); setCalendarioPixAberto(false) }}><Text style={styles.calendarTodayText}>Selecionar hoje</Text></TouchableOpacity>
+                      <TouchableOpacity onPress={() => setCalendarioPixAberto(false)}><Text style={styles.calendarCloseText}>Fechar calendário</Text></TouchableOpacity>
+                    </View>
+                  </View>}
+                  {modoPix === 'clube' && <Text style={styles.simulatorPixFieldLabel}>Clube</Text>}
+                  {modoPix === 'clube' && (
+                    <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.simulatorPixClubList}>
+                      {clubesPix.length === 0 && <Text style={styles.simulatorPixClubEmpty}>Nenhum clube cadastrado. Use o modo Manual.</Text>}
+                      {clubesPix.map((clube) => {
+                        const ativo = novoPixClube === clube.nome
+                        return (
+                          <TouchableOpacity
+                            key={clube.id || clube.nome}
+                            accessibilityRole="radio"
+                            accessibilityState={{ checked: ativo }}
+                            accessibilityLabel={`Clube ${clube.nome}`}
+                            style={[styles.simulatorPixClubChip, ativo && { backgroundColor: clube.cor || colors.primary, borderColor: clube.cor || colors.primary }]}
+                            onPress={() => setNovoPixClube(ativo ? null : clube.nome)}
+                          >
+                            {!ativo && <View style={[styles.simulatorPixClubDot, { backgroundColor: clube.cor || '#475569' }]} />}
+                            <Text style={[styles.simulatorPixClubText, ativo && styles.simulatorPixClubTextActive]}>{clube.nome}</Text>
+                          </TouchableOpacity>
+                        )
+                      })}
+                    </ScrollView>
+                  )}
+                  <Text style={styles.simulatorPixFieldLabel}>{modoPix === 'clube' ? 'Descrição gerada e valor' : 'Descrição e valor'}</Text>
+                  <View style={styles.simulatorPixAddRow}>
+                    {modoPix === 'clube' ? (
+                      <View accessibilityLabel="Descrição do novo PIX" style={[styles.simulatorPixAddInput, styles.simulatorPixAddDesc, styles.simulatorPixAddPreview]}>
+                        <Text numberOfLines={1} style={[styles.simulatorPixPreviewText, !novoPixClube && styles.simulatorPixItemDescVazia]}>{descricaoClubePix || 'Escolha um clube'}</Text>
+                      </View>
+                    ) : (
+                      <TextInput
+                        accessibilityLabel="Descrição do novo PIX"
+                        style={[styles.simulatorPixAddInput, styles.simulatorPixAddDesc]}
+                        placeholder="Descrição"
+                        placeholderTextColor="#B8C0CC"
+                        value={novoPixDescricao}
+                        onChangeText={setNovoPixDescricao}
+                        returnKeyType="next"
+                      />
+                    )}
+                    <TextInput
+                      accessibilityLabel="Valor do novo PIX"
+                      style={[styles.simulatorPixAddInput, styles.simulatorPixAddValor]}
+                      keyboardType="decimal-pad"
+                      placeholder="0,00"
+                      placeholderTextColor="#B8C0CC"
+                      value={novoPixValor}
+                      onChangeText={setNovoPixValor}
+                      onSubmitEditing={adicionarLancamentoPix}
+                    />
+                    <TouchableOpacity
+                      accessibilityRole="button"
+                      accessibilityLabel="Adicionar PIX"
+                      disabled={!podeAdicionarPix}
+                      style={[styles.simulatorEraseButton, !podeAdicionarPix && styles.simulatorEraseButtonDisabled]}
+                      onPress={adicionarLancamentoPix}
+                    >
+                      <Ionicons name="add-circle" size={24} color={podeAdicionarPix ? colors.primary : '#D5DAE1'} />
+                    </TouchableOpacity>
                   </View>
                 </View>}
-                {modoPix === 'clube' && (
-                  <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.simulatorPixClubList}>
-                    {clubesPix.length === 0 && <Text style={styles.simulatorPixClubEmpty}>Nenhum clube cadastrado. Use o modo Manual.</Text>}
-                    {clubesPix.map((clube) => {
-                      const ativo = novoPixClube === clube.nome
-                      return (
-                        <TouchableOpacity
-                          key={clube.id || clube.nome}
-                          accessibilityRole="radio"
-                          accessibilityState={{ checked: ativo }}
-                          accessibilityLabel={`Clube ${clube.nome}`}
-                          style={[styles.simulatorPixClubChip, ativo && { backgroundColor: clube.cor || colors.primary, borderColor: clube.cor || colors.primary }]}
-                          onPress={() => setNovoPixClube(ativo ? null : clube.nome)}
-                        >
-                          {!ativo && <View style={[styles.simulatorPixClubDot, { backgroundColor: clube.cor || '#475569' }]} />}
-                          <Text style={[styles.simulatorPixClubText, ativo && styles.simulatorPixClubTextActive]}>{clube.nome}</Text>
-                        </TouchableOpacity>
-                      )
-                    })}
-                  </ScrollView>
-                )}
-                <View style={styles.simulatorPixAddRow}>
-                  {modoPix === 'clube' ? (
-                    <View accessibilityLabel="Descrição do novo PIX" style={[styles.simulatorPixAddInput, styles.simulatorPixAddDesc, styles.simulatorPixAddPreview]}>
-                      <Text numberOfLines={1} style={[styles.simulatorPixPreviewText, !novoPixClube && styles.simulatorPixItemDescVazia]}>{descricaoClubePix || 'Escolha um clube'}</Text>
-                    </View>
-                  ) : (
-                    <TextInput
-                      accessibilityLabel="Descrição do novo PIX"
-                      style={[styles.simulatorPixAddInput, styles.simulatorPixAddDesc]}
-                      placeholder="Descrição"
-                      placeholderTextColor="#B8C0CC"
-                      value={novoPixDescricao}
-                      onChangeText={setNovoPixDescricao}
-                      returnKeyType="next"
-                    />
-                  )}
-                  <TextInput
-                    accessibilityLabel="Valor do novo PIX"
-                    style={[styles.simulatorPixAddInput, styles.simulatorPixAddValor]}
-                    keyboardType="decimal-pad"
-                    placeholder="0,00"
-                    placeholderTextColor="#B8C0CC"
-                    value={novoPixValor}
-                    onChangeText={setNovoPixValor}
-                    onSubmitEditing={adicionarLancamentoPix}
-                  />
-                  <TouchableOpacity
-                    accessibilityRole="button"
-                    accessibilityLabel="Adicionar PIX"
-                    disabled={!podeAdicionarPix}
-                    style={[styles.simulatorEraseButton, !podeAdicionarPix && styles.simulatorEraseButtonDisabled]}
-                    onPress={adicionarLancamentoPix}
-                  >
-                    <Ionicons name="add-circle" size={24} color={podeAdicionarPix ? colors.primary : '#D5DAE1'} />
-                  </TouchableOpacity>
-                </View>
               </View>}
             </View>
           ) : (
@@ -1368,6 +1483,84 @@ export function CartoesControleScreen() {
             </ScrollView>
           </View>
         </KeyboardAvoidingView>
+      </Modal>
+
+      {/* Histórico de lançamentos PIX */}
+      <Modal visible={historicoPixAberto} transparent animationType="fade" onRequestClose={() => setHistoricoPixAberto(false)}>
+        <View style={styles.modalOverlay}>
+          <View style={[styles.modalCard, styles.pixHistoryCard]}>
+            <View style={styles.modalHeader}>
+              <View style={styles.pixHistoryTitleRow}>
+                <Text style={styles.modalTitulo}>Histórico de PIX</Text>
+                {!carregandoHistoricoPix && !erroHistoricoPix && (
+                  <TouchableOpacity
+                    accessibilityRole="button"
+                    accessibilityLabel={zerandoHistoricoPix ? 'Zerando histórico de PIX' : 'Zerar histórico de PIX'}
+                    accessibilityState={{ disabled: zerandoHistoricoPix || quantidadeHistoricoEncerrado === 0 }}
+                    disabled={zerandoHistoricoPix || quantidadeHistoricoEncerrado === 0}
+                    hitSlop={{ top: 6, bottom: 6, left: 6, right: 6 }}
+                    style={[styles.pixHistoryClearIcon, (zerandoHistoricoPix || quantidadeHistoricoEncerrado === 0) && styles.simulatorEraseButtonDisabled]}
+                    onPress={() => void zerarHistoricoPix()}
+                  >
+                    <Ionicons name="trash-outline" size={18} color={quantidadeHistoricoEncerrado === 0 ? '#D5DAE1' : '#DC2626'} />
+                  </TouchableOpacity>
+                )}
+              </View>
+              <TouchableOpacity accessibilityLabel="Fechar histórico" onPress={() => setHistoricoPixAberto(false)}>
+                <Ionicons name="close" size={22} color={colors.muted} />
+              </TouchableOpacity>
+            </View>
+            {mesesHistoricoPix.length > 1 && (
+              <ScrollView horizontal showsHorizontalScrollIndicator={false} style={styles.pixHistoryMonths} contentContainerStyle={styles.simulatorPixClubList}>
+                {[null, ...mesesHistoricoPix].map((mes) => {
+                  const ativo = mesHistoricoPix === mes
+                  const rotulo = mes ? `${MESES_ABREVIADOS_CONTROLE[Number(mes.slice(5, 7)) - 1]}/${mes.slice(2, 4)}` : 'Todos'
+                  return (
+                    <TouchableOpacity key={mes || 'todos'} accessibilityRole="radio" accessibilityState={{ checked: ativo }} style={[styles.simulatorPixClubChip, ativo && styles.pixHistoryMonthActive]} onPress={() => setMesHistoricoPix(mes)}>
+                      <Text style={[styles.simulatorPixClubText, ativo && styles.simulatorPixClubTextActive]}>{rotulo}</Text>
+                    </TouchableOpacity>
+                  )
+                })}
+              </ScrollView>
+            )}
+            {carregandoHistoricoPix ? (
+              <Text style={styles.pixHistoryEmpty}>Carregando…</Text>
+            ) : erroHistoricoPix ? (
+              <Text style={styles.pixHistoryEmpty}>{erroHistoricoPix}</Text>
+            ) : historicoPixFiltrado.length === 0 ? (
+              <Text style={styles.pixHistoryEmpty}>Nenhum lançamento PIX gravado ainda. Os lançamentos entram aqui quando você salva o simulador.</Text>
+            ) : (
+              <>
+                <View style={styles.pixHistoryTotalRow}>
+                  <Text style={styles.pixHistoryTotalLabel}>{historicoPixFiltrado.length} lançamento(s) · total sem cancelados</Text>
+                  <Text style={styles.pixHistoryTotalValue}>{formatarMoedaSimulador(totalHistoricoPixFiltrado)}</Text>
+                </View>
+                <ScrollView style={styles.pixHistoryList} showsVerticalScrollIndicator={false}>
+                  {historicoPixFiltrado.map((registro) => {
+                    const visual = STATUS_PIX_VISUAL[registro.status]
+                    const confirmacao = registro.status === 'transferido' ? formatarConfirmacaoPix(registro.transferido_em) : ''
+                    return (
+                      <View key={registro.id} style={styles.pixHistoryItem}>
+                        <View style={styles.pixHistoryItemMain}>
+                          <Text numberOfLines={1} style={[styles.simulatorPixItemDesc, !registro.descricao && styles.simulatorPixItemDescVazia]}>{registro.descricao || 'Sem descrição'}</Text>
+                          <Text numberOfLines={1} style={styles.pixHistoryItemMeta}>
+                            {registro.data ? `Data ${formatarDiaMesNumerico(registro.data)}/${registro.data.slice(2, 4)}` : 'Sem data'}
+                            {registro.clube ? ` · ${registro.clube}` : ''}
+                            {confirmacao ? ` · Confirmado ${confirmacao}` : ''}
+                          </Text>
+                        </View>
+                        <View style={styles.pixHistoryItemSide}>
+                          <Text style={[styles.simulatorPixItemValue, registro.status === 'cancelado' && styles.pixHistoryValueCancelado]}>{formatarMoedaSimulador(registro.valor)}</Text>
+                          <View style={[styles.pixHistoryStatus, { backgroundColor: visual.fundo }]}><Text style={[styles.pixHistoryStatusText, { color: visual.cor }]}>{visual.rotulo}</Text></View>
+                        </View>
+                      </View>
+                    )
+                  })}
+                </ScrollView>
+              </>
+            )}
+          </View>
+        </View>
       </Modal>
     </View>
   )
@@ -2019,7 +2212,187 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'space-between',
     gap: 8,
-    paddingTop: 6
+    marginTop: 8,
+    paddingTop: 8,
+    borderTopWidth: 1,
+    borderTopColor: colors.border
+  },
+  simulatorPixFormTitle: {
+    color: colors.muted,
+    fontSize: 11,
+    fontWeight: '800',
+    textTransform: 'uppercase',
+    letterSpacing: 0.4
+  },
+  simulatorPixPanelHeader: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    paddingBottom: 4
+  },
+  simulatorPixHistoryButton: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 4,
+    paddingHorizontal: 8,
+    paddingVertical: 4,
+    borderRadius: 8,
+    backgroundColor: colors.surfaceHover
+  },
+  simulatorPixHistoryButtonText: {
+    color: colors.primary,
+    fontSize: 11,
+    fontWeight: '800'
+  },
+  pixHistoryCard: {
+    maxWidth: 520
+  },
+  pixHistoryMonths: {
+    flexGrow: 0,
+    marginBottom: 8
+  },
+  pixHistoryMonthActive: {
+    backgroundColor: colors.primary,
+    borderColor: colors.primary
+  },
+  pixHistoryEmpty: {
+    color: colors.muted,
+    fontSize: 12,
+    paddingVertical: 16,
+    textAlign: 'center'
+  },
+  pixHistoryTotalRow: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    alignItems: 'center',
+    paddingBottom: 8,
+    marginBottom: 4,
+    borderBottomWidth: 1,
+    borderBottomColor: colors.border
+  },
+  pixHistoryTotalLabel: {
+    color: colors.muted,
+    fontSize: 11,
+    fontWeight: '600'
+  },
+  pixHistoryTotalValue: {
+    color: colors.text,
+    fontSize: 14,
+    fontWeight: '800'
+  },
+  pixHistoryList: {
+    flexGrow: 0
+  },
+  pixHistoryItem: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 10,
+    paddingVertical: 8,
+    borderBottomWidth: 1,
+    borderBottomColor: colors.border
+  },
+  pixHistoryItemMain: {
+    flex: 1,
+    minWidth: 0,
+    gap: 2
+  },
+  pixHistoryItemMeta: {
+    color: colors.muted,
+    fontSize: 11
+  },
+  pixHistoryItemSide: {
+    alignItems: 'flex-end',
+    gap: 3
+  },
+  pixHistoryValueCancelado: {
+    color: colors.muted,
+    textDecorationLine: 'line-through'
+  },
+  pixHistoryStatus: {
+    paddingHorizontal: 7,
+    paddingVertical: 2,
+    borderRadius: 8
+  },
+  pixHistoryTitleRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8
+  },
+  pixHistoryClearIcon: {
+    width: 30,
+    height: 30,
+    borderRadius: 8,
+    alignItems: 'center',
+    justifyContent: 'center',
+    backgroundColor: '#FEF2F2'
+  },
+  pixHistoryClearButton: {
+    marginTop: 12,
+    minHeight: 38,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 6,
+    borderRadius: 10,
+    borderWidth: 1,
+    borderColor: '#FECACA',
+    backgroundColor: '#FEF2F2'
+  },
+  pixHistoryClearText: {
+    color: '#DC2626',
+    fontSize: 12,
+    fontWeight: '800'
+  },
+  pixHistoryStatusText: {
+    fontSize: 10,
+    fontWeight: '800'
+  },
+  simulatorPixFormBox: {
+    marginTop: 6,
+    padding: 10,
+    borderRadius: 10,
+    borderWidth: 1,
+    gap: 2
+  },
+  simulatorPixFormBoxClube: {
+    borderColor: colors.border,
+    backgroundColor: colors.surfaceHover
+  },
+  simulatorPixModeHint: {
+    marginTop: 6,
+    color: colors.muted,
+    fontSize: 11,
+    fontStyle: 'italic'
+  },
+  simulatorPixFormBoxManual: {
+    borderColor: colors.border,
+    borderStyle: 'dashed',
+    backgroundColor: colors.surface
+  },
+  simulatorPixFormBoxHeader: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: 8
+  },
+  simulatorPixFormBoxTitleRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+    flexShrink: 1
+  },
+  simulatorPixFormBoxTitle: {
+    color: colors.text,
+    fontSize: 12,
+    fontWeight: '800'
+  },
+  simulatorPixFieldLabel: {
+    marginTop: 6,
+    color: colors.muted,
+    fontSize: 10,
+    fontWeight: '800',
+    textTransform: 'uppercase',
+    letterSpacing: 0.3
   },
   simulatorPixModeSwitch: {
     flexDirection: 'row',
@@ -2071,7 +2444,7 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     gap: 6,
-    paddingVertical: 6
+    paddingVertical: 4
   },
   simulatorPixClubEmpty: {
     color: colors.muted,

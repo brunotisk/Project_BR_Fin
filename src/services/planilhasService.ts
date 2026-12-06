@@ -123,6 +123,8 @@ export type LancamentoPixSimulador = {
   data?: string | null
   /** Clube/local do PIX; quando presente, a descrição é composta por data + clube. */
   clube?: string | null
+  /** Momento em que o PIX foi levado para a conta corrente (data de confirmação). */
+  transferido_em?: string | null
 }
 
 export type StatusLancamentoPix = 'pendente' | 'transferido' | 'cancelado'
@@ -425,6 +427,56 @@ async function carregarLancamentosPixPendentes(usuarioId: string): Promise<Lanca
   }
 }
 
+/** Tabela lancamentos_pix ainda não criada (Supabase) ou não rastreada no Hasura (Nhost). */
+export function erroTabelaPixAusente(erro: unknown) {
+  const mensagem = String((erro as any)?.message || erro || '')
+  return /lancamentos_pix/.test(mensagem) && /not found in type|does not exist|could not find|schema cache/i.test(mensagem)
+}
+
+export type RegistroHistoricoPix = LancamentoPixSimulador & {
+  status: StatusLancamentoPix
+  criado_em: string
+  transferido_em: string | null
+}
+
+/** Todo o histórico de PIX do usuário, do mais recente para o mais antigo. */
+export async function carregarHistoricoLancamentosPix(): Promise<RegistroHistoricoPix[]> {
+  const { data: userData, error: authError } = await supabase.auth.getUser()
+  if (authError) throw authError
+  const usuarioId = userData?.user?.id
+  if (!usuarioId) throw new Error('Faça login para ver o histórico de PIX.')
+  const { data, error } = await (supabase as any)
+    .from('lancamentos_pix')
+    .select('id, descricao, valor, data, clube, status, criado_em, transferido_em')
+    .eq('usuario_id', usuarioId)
+    .order('data', { ascending: false })
+    .order('criado_em', { ascending: false })
+  if (error) throw error
+  return ((data || []) as any[]).map((linha) => ({
+    ...linhaParaLancamentoPix(linha),
+    status: (['pendente', 'transferido', 'cancelado'].includes(linha.status) ? linha.status : 'pendente') as StatusLancamentoPix,
+    criado_em: String(linha.criado_em || ''),
+    transferido_em: linha.transferido_em || null
+  }))
+}
+
+/**
+ * Apaga o histórico de PIX já encerrado (transferidos e cancelados).
+ * Os pendentes ficam, porque ainda estão no simulador.
+ */
+export async function zerarHistoricoLancamentosPix(): Promise<void> {
+  const { data: userData, error: authError } = await supabase.auth.getUser()
+  if (authError) throw authError
+  const usuarioId = userData?.user?.id
+  if (!usuarioId) throw new Error('Faça login para zerar o histórico de PIX.')
+  const { error } = await (supabase as any)
+    .from('lancamentos_pix')
+    .delete()
+    .eq('usuario_id', usuarioId)
+    .in('status', ['transferido', 'cancelado'])
+  if (error) throw error
+}
+
 export type SincronizacaoLancamentosPix = {
   pendentes: LancamentoPixSimulador[]
   transferidos?: LancamentoPixSimulador[]
@@ -448,7 +500,7 @@ export async function sincronizarLancamentosPix(sincronizacao: SincronizacaoLanc
     data: item.data || null,
     clube: item.clube || null,
     status,
-    transferido_em: status === 'transferido' ? agora : null,
+    transferido_em: status === 'transferido' ? (item.transferido_em || agora) : null,
     atualizado_em: agora
   })
   const registros = [
