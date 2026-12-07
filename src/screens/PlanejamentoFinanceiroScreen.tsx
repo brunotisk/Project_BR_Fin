@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { ActivityIndicator, Modal, ScrollView, StyleSheet, Text, TextInput, TouchableOpacity, View } from 'react-native'
+import type { LayoutChangeEvent } from 'react-native'
 import { useFocusEffect } from '@react-navigation/native'
 import { Ionicons } from '@expo/vector-icons'
 import { colors } from '../theme'
@@ -183,6 +184,49 @@ export function PlanejamentoFinanceiroScreen() {
 
   const [erroCarregamento, setErroCarregamento] = useState<string | null>(null)
   const [tentativa, setTentativa] = useState(0)
+
+  // Girar tela (celular): primeiro tenta travar a orientação de verdade (Android/Chrome, em tela cheia).
+  // Onde o navegador não deixa (iPhone/Safari), gira só o conteúdo desta tela em 90°.
+  const [giro, setGiro] = useState<'nenhum' | 'nativo' | 'css'>('nenhum')
+  const [areaTela, setAreaTela] = useState({ w: 0, h: 0 })
+  const aoMedirTela = (e: LayoutChangeEvent) => {
+    const { width, height } = e.nativeEvent.layout
+    setAreaTela((a) => (a.w === width && a.h === height ? a : { w: width, h: height }))
+  }
+  const desfazerGiro = useCallback(() => {
+    const g = globalThis as any
+    try { g.screen?.orientation?.unlock?.() } catch { /* ignora */ }
+    try { if (g.document?.fullscreenElement && g.document.exitFullscreen) g.document.exitFullscreen().catch(() => {}) } catch { /* ignora */ }
+    setGiro('nenhum')
+  }, [])
+  const alternarGiro = async () => {
+    if (giro !== 'nenhum') { desfazerGiro(); return }
+    const g = globalThis as any
+    const doc = g.document
+    const orientacao = g.screen?.orientation
+    if (doc && orientacao?.lock) {
+      try {
+        if (!doc.fullscreenElement && doc.documentElement?.requestFullscreen) await doc.documentElement.requestFullscreen()
+        const retrato = (g.innerHeight ?? 0) >= (g.innerWidth ?? 0)
+        await orientacao.lock(retrato ? 'landscape' : 'portrait')
+        setGiro('nativo')
+        return
+      } catch {
+        try { if (doc.fullscreenElement && doc.exitFullscreen) doc.exitFullscreen().catch(() => {}) } catch { /* ignora */ }
+      }
+    }
+    setGiro('css')
+  }
+  // Saiu da tela cheia (botão voltar, gesto): a orientação travada também é desfeita.
+  useEffect(() => {
+    const doc = (globalThis as any).document
+    if (giro !== 'nativo' || !doc?.addEventListener) return
+    const aoMudar = () => { if (!doc.fullscreenElement) desfazerGiro() }
+    doc.addEventListener('fullscreenchange', aoMudar)
+    return () => doc.removeEventListener('fullscreenchange', aoMudar)
+  }, [giro, desfazerGiro])
+  // Ao sair da aba Planejamento, volta a orientação normal.
+  useFocusEffect(useCallback(() => () => desfazerGiro(), [desfazerGiro]))
 
   useFocusEffect(useCallback(() => {
     let ativo = true
@@ -498,9 +542,18 @@ export function PlanejamentoFinanceiroScreen() {
     </View>
   </>
 
+  const girarCss = giro === 'css' && areaTela.w > 0
   return (
-    <View style={styles.container}>
-      <View style={[styles.header, celular && !menuAberto && { paddingBottom: 6 }]}>
+    <View style={[styles.container, { overflow: 'hidden' }]} onLayout={aoMedirTela}>
+    <View style={girarCss ? {
+      position: 'absolute', width: areaTela.h, height: areaTela.w,
+      left: (areaTela.w - areaTela.h) / 2, top: (areaTela.h - areaTela.w) / 2,
+      transform: [{ rotate: '90deg' }], backgroundColor: colors.background
+    } : { flex: 1 }}>
+      {(celular || giro !== 'nenhum') && <TouchableOpacity accessibilityRole="button" accessibilityLabel={giro === 'nenhum' ? 'Girar tela' : 'Voltar orientação da tela'} hitSlop={8} onPress={alternarGiro} style={styles.botaoGirar}>
+        <Ionicons name={giro === 'nenhum' ? 'phone-landscape-outline' : 'phone-portrait-outline'} size={15} color={colors.muted} />
+      </TouchableOpacity>}
+      <View style={[styles.header, celular && !menuAberto && { paddingBottom: 6 }, (celular || giro !== 'nenhum') && { paddingRight: 34 }]}>
         {/* Primeira linha nunca quebra: título + Editar à esquerda; Gastos, Filtros e Zoom à direita,
             com rolagem horizontal quando não cabem. No celular as opções ficam no menu, numa linha rolável abaixo. */}
         <View style={styles.linhaTitulo}>
@@ -757,6 +810,7 @@ export function PlanejamentoFinanceiroScreen() {
         </TouchableOpacity>
       </Modal>
     </View>
+    </View>
   )
 }
 
@@ -918,6 +972,8 @@ const styles = StyleSheet.create({
   botaoMenu: { flexDirection: 'row', alignItems: 'center', gap: 6, width: '100%', paddingHorizontal: 12, paddingVertical: 7, borderRadius: 18, borderWidth: 1, borderColor: colors.border, backgroundColor: colors.surface },
   botaoMenuAberto: { backgroundColor: colors.primary, borderColor: colors.primary },
   botaoMenuTexto: { flex: 1, fontSize: 12, fontWeight: '700', color: colors.primary },
+  // Botão discreto de girar a tela, no canto superior direito.
+  botaoGirar: { position: 'absolute', top: 4, right: 4, zIndex: 10, width: 26, height: 26, borderRadius: 13, alignItems: 'center', justifyContent: 'center', opacity: 0.6 },
   botaoAjuda: { width: 28, height: 28, alignItems: 'center', justifyContent: 'center' },
   ajudaItem: { flexDirection: 'row', gap: 8, alignItems: 'flex-start', marginBottom: 8 },
   ajudaTexto: { flex: 1, fontSize: 13, color: colors.text, lineHeight: 18 },

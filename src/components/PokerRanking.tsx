@@ -2,7 +2,7 @@ import React, { useEffect, useRef, useState } from 'react'
 import { ActivityIndicator, StyleSheet, Text, TouchableOpacity, View } from 'react-native'
 import { Ionicons } from '@expo/vector-icons'
 import { colors } from '../theme'
-import { getCardData } from '../utils/ploEquity'
+import { PlayingCard } from './PlayingCard'
 import {
   corrigirRanking,
   gerarRodadaRanking,
@@ -24,15 +24,8 @@ const VERMELHO = '#DC2626'
 
 type Fase = 'inicio' | 'jogando' | 'fim'
 
-function Carta({ cardId, pequena }: { cardId: number; pequena?: boolean }) {
-  const card = getCardData(cardId)
-  return (
-    <View style={[styles.carta, pequena && styles.cartaPequena]}>
-      <Text style={[styles.cartaRank, pequena && styles.cartaRankPequena, { color: card.color }]}>{card.rank}</Text>
-      <Text style={[styles.cartaNaipe, pequena && styles.cartaNaipePequena, { color: card.color }]}>{card.symbol}</Text>
-    </View>
-  )
-}
+// Carta do baralho 4 cores (componente compartilhado do Learn).
+const Carta = PlayingCard
 
 function formatarTempo(ms: number) {
   const totalSeg = Math.max(0, Math.floor(ms / 1000))
@@ -406,13 +399,7 @@ const styles = StyleSheet.create({
   slotVazio: { flex: 1, minHeight: 64, borderRadius: 10, borderWidth: 1.5, borderStyle: 'dashed', borderColor: colors.border, alignItems: 'center', justifyContent: 'center' },
   slotVazioTexto: { fontSize: 12, color: colors.muted },
   maoCard: { flexGrow: 1, flexBasis: 220, backgroundColor: colors.surface, borderRadius: 12, borderWidth: 2, borderColor: colors.border, padding: 10, gap: 8 },
-  maoCartas: { flexDirection: 'row', gap: 4 },
-  carta: { width: 44, height: 58, borderRadius: 7, backgroundColor: '#FFFFFF', borderWidth: 1, borderColor: '#CBD5E1', alignItems: 'center', justifyContent: 'center' },
-  cartaPequena: { width: 38, height: 50 },
-  cartaRank: { fontSize: 17, fontWeight: '900', lineHeight: 20 },
-  cartaRankPequena: { fontSize: 15, lineHeight: 17 },
-  cartaNaipe: { fontSize: 16, fontWeight: '800', lineHeight: 18 },
-  cartaNaipePequena: { fontSize: 14, lineHeight: 16 },
+  maoCartas: { flexDirection: 'row', flexWrap: 'wrap', gap: 4 },
   acoesRow: { flexDirection: 'row', gap: 8 },
   feedback: { backgroundColor: colors.surface, borderRadius: 12, borderWidth: 1, borderColor: colors.border, padding: 12 },
   feedbackTitulo: { fontSize: 15, fontWeight: '900' },

@@ -559,6 +559,7 @@ export function CartoesControleScreen() {
   const mesesDisponiveis = OPCOES_MESES_CONTROLE
   const ordenarItens = (itens: CartaoControleItem[]) => [...itens].sort((a, b) => (a.ordem ?? 0) - (b.ordem ?? 0))
   const totalDoMes = (itens: CartaoControleItem[]) => itens.reduce((total, item) => total + (item.situacao_pagamento === 'pago' ? 0 : Number(item.valor) || 0), 0)
+  const totalPagoDoMes = (itens: CartaoControleItem[]) => itens.reduce((total, item) => total + (item.situacao_pagamento === 'pago' ? Number(item.valor) || 0 : 0), 0)
   const itensDoMes = ordenarItens([...vigentes, ...detalhados])
   const chavesCartoesSelecionados = new Set(simulador.cartoes_selecionados)
   const cartoesSimuladorSelecionados = opcoesCartoesSimulador
@@ -579,6 +580,9 @@ export function CartoesControleScreen() {
     .reduce((total, chave) => total + valorNumericoEntrada(valoresEntradaSimulador[chave]), 0)
   const valorNegativoSimulador = valorCartoesSimulador + valorNumericoEntrada(valoresEntradaSimulador.valor_contas)
   const valorPositivoSimulador = totalDisponivelSimulador
+  // Destaques em vermelho quando a conta corrente ou o total disponível ficam negativos.
+  const contaCorrenteNegativa = valorNumericoEntrada(valoresEntradaSimulador.valor_conta_corrente) < 0
+  const valorPositivoNegativo = valorPositivoSimulador < 0
   const valorNecessarioSimulador = valorNegativoSimulador - valorPositivoSimulador
   const valorTransferenciaSelecionado = valorPixSelecionado + fontesSelecionadasSimulador.reduce((total, chave) => {
     if (chave === 'valor_cartoes') return total - valorCartoesSimulador
@@ -600,6 +604,15 @@ export function CartoesControleScreen() {
     setFontesSelecionadasSimulador((atuais) => atuais.includes(chave)
       ? atuais.filter((item) => item !== chave)
       : [...atuais, chave])
+  }
+
+  // O teclado numérico do celular não tem a tecla "-": este botão inverte o sinal
+  // para permitir informar saldo negativo na Conta Corrente.
+  const inverterSinalEntrada = (chave: 'valor_conta_corrente') => {
+    setValoresEntradaSimulador((atual) => {
+      const valor = (atual[chave] || '').trim()
+      return { ...atual, [chave]: valor.startsWith('-') ? valor.slice(1) : `-${valor}` }
+    })
   }
 
   const alternarTodosPix = () => {
@@ -876,7 +889,12 @@ export function CartoesControleScreen() {
             </View>
           )}
           <View style={styles.totalPagarRow}>
-            <Text style={styles.totalPagarLabel}>Total a pagar</Text>
+            <Text style={styles.totalPagarLabel}>
+              Total a pagar
+              {totalPagoDoMes(itens) > 0 && (
+                <Text style={styles.totalPagoInfo}>{` (pago: ${formatarMoedaSemCentavos(totalPagoDoMes(itens))})`}</Text>
+              )}
+            </Text>
             <Text style={styles.totalPagarValor}>{formatarMoedaSemCentavos(totalDoMes(itens))}</Text>
           </View>
         </View>
@@ -1265,11 +1283,21 @@ export function CartoesControleScreen() {
                   <View style={[styles.simulatorIconCircle, { backgroundColor: campo.fundo }]}><Ionicons name={campo.icone} size={16} color={campo.cor} /></View>
                   <Text style={styles.simulatorRowLabel}>{campo.titulo}</Text>
                 </View>
-                <View style={styles.simulatorInputCurrencyWrap}>
+                <View style={[styles.simulatorInputCurrencyWrap, campo.chave === 'valor_conta_corrente' && contaCorrenteNegativa && styles.simulatorInputNegativo]}>
+                  {campo.chave === 'valor_conta_corrente' && (
+                    <TouchableOpacity
+                      accessibilityRole="button"
+                      accessibilityLabel="Inverter sinal da Conta Corrente (positivo/negativo)"
+                      style={styles.simulatorEraseButton}
+                      onPress={() => inverterSinalEntrada('valor_conta_corrente')}
+                    >
+                      <Ionicons name="remove-circle-outline" size={18} color={(valoresEntradaSimulador.valor_conta_corrente || '').trim().startsWith('-') ? colors.expense : colors.muted} />
+                    </TouchableOpacity>
+                  )}
                   <Text style={styles.simulatorInputCurrency}>R$</Text>
                   <TextInput
                     accessibilityLabel={campo.titulo}
-                    style={styles.simulatorValueInput}
+                    style={[styles.simulatorValueInput, campo.chave === 'valor_conta_corrente' && contaCorrenteNegativa && styles.simulatorValueInputNegativo]}
                     keyboardType="decimal-pad"
                     placeholder={valoresAnterioresSimulador[campo.chave] ? formatarMoedaSimulador(Number(valoresAnterioresSimulador[campo.chave])).replace('R$', '').trim() : '0,00'}
                     placeholderTextColor="#B8C0CC"
@@ -1291,9 +1319,14 @@ export function CartoesControleScreen() {
                 <Text style={styles.simulatorNegativeSubtotalLabel}>Valor Negativo</Text>
                 <Text style={styles.simulatorNegativeSubtotalValue}>{formatarMoedaSimulador(valorNegativoSimulador)}</Text>
               </View>}
-              {campo.chave === 'valor_conta_corrente' && <View style={styles.simulatorPositiveSubtotalRow}>
-                <Text style={styles.simulatorPositiveSubtotalLabel}>Valor Positivo</Text>
-                <Text style={styles.simulatorPositiveSubtotalValue}>{formatarMoedaSimulador(valorPositivoSimulador)}</Text>
+              {campo.chave === 'valor_conta_corrente' && <View style={[styles.simulatorPositiveSubtotalRow, valorPositivoNegativo && styles.simulatorPositiveSubtotalRowNegativo]}>
+                <View style={styles.simulatorSubtotalLabelGroup}>
+                  {valorPositivoNegativo && <Ionicons name="warning" size={15} color="#B91C1C" />}
+                  <Text style={[styles.simulatorPositiveSubtotalLabel, valorPositivoNegativo && styles.simulatorSubtotalTextoNegativo]}>
+                    {valorPositivoNegativo ? 'Valor Positivo (negativo)' : 'Valor Positivo'}
+                  </Text>
+                </View>
+                <Text style={[styles.simulatorPositiveSubtotalValue, valorPositivoNegativo && styles.simulatorSubtotalTextoNegativo]}>{formatarMoedaSimulador(valorPositivoSimulador)}</Text>
               </View>}
             </View>
           ))}
@@ -1828,6 +1861,11 @@ const styles = StyleSheet.create({
     backgroundColor: colors.surfaceHover,
     borderTopWidth: 1,
     borderTopColor: colors.border
+  },
+  totalPagoInfo: {
+    fontSize: 12,
+    fontWeight: '600',
+    color: colors.muted
   },
   totalPagarLabel: {
     fontSize: 13,
@@ -2564,6 +2602,24 @@ const styles = StyleSheet.create({
     backgroundColor: '#DDF2D3',
     borderBottomWidth: 1,
     borderBottomColor: colors.border
+  },
+  simulatorPositiveSubtotalRowNegativo: {
+    backgroundColor: '#FEE2E2'
+  },
+  simulatorSubtotalLabelGroup: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6
+  },
+  simulatorSubtotalTextoNegativo: {
+    color: '#B91C1C'
+  },
+  simulatorInputNegativo: {
+    borderColor: '#EF4444',
+    backgroundColor: '#FEF2F2'
+  },
+  simulatorValueInputNegativo: {
+    color: '#B91C1C'
   },
   simulatorPositiveSubtotalLabel: {
     color: '#166534',

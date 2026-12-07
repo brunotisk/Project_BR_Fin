@@ -2,7 +2,7 @@ import React, { useEffect, useRef, useState } from 'react'
 import { ActivityIndicator, StyleSheet, Text, TouchableOpacity, View } from 'react-native'
 import { Ionicons } from '@expo/vector-icons'
 import { colors } from '../theme'
-import { getCardData } from '../utils/ploEquity'
+import { PlayingCard } from './PlayingCard'
 import {
   carregarDistJogadoresQuizPoker,
   carregarNumPerguntasQuizPoker,
@@ -38,15 +38,8 @@ interface Resposta {
   acertou: boolean
 }
 
-function Carta({ cardId, pequena }: { cardId: number; pequena?: boolean }) {
-  const card = getCardData(cardId)
-  return (
-    <View style={[styles.carta, pequena && styles.cartaPequena]}>
-      <Text style={[styles.cartaRank, pequena && styles.cartaRankPequena, { color: card.color }]}>{card.rank}</Text>
-      <Text style={[styles.cartaNaipe, pequena && styles.cartaNaipePequena, { color: card.color }]}>{card.symbol}</Text>
-    </View>
-  )
-}
+// Carta do baralho 4 cores (componente compartilhado do Learn).
+const Carta = PlayingCard
 
 function formatarPct(valor: number) {
   return `${valor.toLocaleString('pt-BR', { minimumFractionDigits: 1, maximumFractionDigits: 1 })}%`
@@ -86,21 +79,14 @@ function conteudoAlternativa(p: QuizPergunta, alt: QuizAlternativa) {
     )
   }
   const valores = alt.valores ?? []
+  // Barra empilhada na altura toda da linha, com o % de cada mão dentro do seu pedaço.
   return (
-    <View style={styles.altEquidade}>
-      <View style={styles.altChipsRow}>
-        {valores.map((v, i) => (
-          <View key={i} style={[styles.altChip, { backgroundColor: PLAYER_COLORS[i] }]}>
-            <Text style={styles.altChipTexto}>{v}%</Text>
-          </View>
-        ))}
-      </View>
-      {/* Barra empilhada com a proporção de cada mão */}
-      <View style={styles.altBarra}>
-        {valores.map((v, i) => v > 0 && (
-          <View key={i} style={{ flex: v, backgroundColor: PLAYER_COLORS[i] }} />
-        ))}
-      </View>
+    <View style={styles.altBarra}>
+      {valores.map((v, i) => v > 0 && (
+        <View key={i} style={[styles.altSegmento, { flexGrow: v, flexBasis: 0, backgroundColor: PLAYER_COLORS[i] }]}>
+          <Text numberOfLines={1} style={[styles.altSegmentoTexto, v < 10 && styles.altSegmentoTextoPequeno]}>{v}%</Text>
+        </View>
+      ))}
     </View>
   )
 }
@@ -404,7 +390,7 @@ export function PokerQuiz({ onEmJogoChange }: { onEmJogoChange?: (emJogo: boolea
                   accessibilityRole="button"
                   disabled={respondida}
                   onPress={() => responder(idx)}
-                  style={[styles.alt, estilo]}
+                  style={[styles.alt, p.tipo === 'equidade' && styles.altEquidadeLinha, estilo]}
                   activeOpacity={0.75}
                 >
                   <View style={[styles.altLetra, respondida && alt.correta && styles.altLetraCorreta, respondida && escolhida && !alt.correta && styles.altLetraErrada]}>
@@ -711,38 +697,6 @@ const styles = StyleSheet.create({
   },
 
   /* Cartas */
-  carta: {
-    width: 44,
-    height: 58,
-    borderRadius: 7,
-    backgroundColor: '#FFFFFF',
-    borderWidth: 1,
-    borderColor: '#CBD5E1',
-    alignItems: 'center',
-    justifyContent: 'center'
-  },
-  cartaPequena: {
-    width: 38,
-    height: 50
-  },
-  cartaRank: {
-    fontSize: 17,
-    fontWeight: '900',
-    lineHeight: 20
-  },
-  cartaRankPequena: {
-    fontSize: 15,
-    lineHeight: 17
-  },
-  cartaNaipe: {
-    fontSize: 16,
-    fontWeight: '800',
-    lineHeight: 18
-  },
-  cartaNaipePequena: {
-    fontSize: 14,
-    lineHeight: 16
-  },
 
   /* Mãos */
   maosContainer: {
@@ -937,22 +891,31 @@ const styles = StyleSheet.create({
     marginTop: -4,
     marginBottom: 8
   },
-  altEquidade: {
-    flex: 1,
-    gap: 7
-  },
-  altChipsRow: {
-    flexDirection: 'row',
-    flexWrap: 'wrap',
-    gap: 6
+  altEquidadeLinha: {
+    paddingVertical: 6
   },
   altBarra: {
+    flex: 1,
     flexDirection: 'row',
-    height: 10,
-    borderRadius: 5,
+    alignSelf: 'stretch',
+    minHeight: 40,
+    borderRadius: 8,
     overflow: 'hidden',
-    gap: 2,
-    backgroundColor: colors.border
+    gap: 2
+  },
+  altSegmento: {
+    minWidth: 34,
+    alignItems: 'center',
+    justifyContent: 'center',
+    paddingHorizontal: 2
+  },
+  altSegmentoTexto: {
+    color: '#fff',
+    fontSize: 15,
+    fontWeight: '900'
+  },
+  altSegmentoTextoPequeno: {
+    fontSize: 11
   },
   altVencedor: {
     flexDirection: 'row',
