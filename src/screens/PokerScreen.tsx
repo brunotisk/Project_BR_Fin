@@ -25,45 +25,49 @@ import { notify } from '../utils/notify'
 import { hojeISO } from '../utils/datas'
 import { useLayoutMode } from '../services/LayoutModeProvider'
 import {
-  carregarCashoutsPoker,
-  sincronizarCashoutsPoker,
-  carregarDiasPokerBloqueados,
-  carregarLancamentosPoker,
   carregarLocaisPoker,
   carregarConfiguracoesLocaisPoker,
   sincronizarConfiguracoesLocaisPoker,
   carregarTaxaPadraoPoker,
   carregarFormatoNegativoPoker,
-  carregarSessoesPoker,
-  salvarSessaoPoker,
+  salvarSessaoPokerAtiva,
   SessaoPoker,
-  CashoutPorLocal,
   CashoutsPokerMap,
   LANCAMENTOS_POKER_INICIAIS,
   obterTotalCashoutSessao,
   obterCashoutPokerSessao,
-  chaveCashoutPoker,
-  excluirLancamentoPoker,
-  definirDiaPokerBloqueado,
-  gerarUuidPoker,
-  salvarCashoutsDaSessao,
-  salvarConfiguracoesLocaisPoker,
-  excluirLocalSessaoPoker as excluirLocalSessaoPokerService,
-  excluirSessaoPoker as excluirSessaoPokerService,
-  salvarLancamentoPoker,
-  salvarLocaisPoker,
   carregarMetadadosContagemFotosPoker,
   carregarFotosPoker,
   carregarUrlOriginalFotoPoker,
   adicionarFotoPoker,
   excluirFotoPoker
 } from '../services/planilhasService'
-import type { FormatoNegativoPoker, LocalPokerConfig, FotoPoker, MetadadoContagemFotoPoker } from '../services/planilhasService'
+import type { FormatoNegativoPoker, LocalPokerConfig, FotoPoker, MetadadoContagemFotoPoker, SessaoPokerAtiva, JogoSessaoPokerAtiva } from '../services/planilhasService'
 import { CartaoCredito, LancamentoPoker } from '../types'
 import { PloCalculator } from '../components/PloCalculator'
 import { PokerLearn } from '../components/PokerLearn'
 import { PokerAgenda, consumirRetornoDaAgenda } from '../components/PokerAgenda'
 import { Toggle } from '../components/Toggle'
+import { PokerSessaoWizard, rotuloVarianteCash } from '../components/PokerSessaoWizard'
+import type { ContextoWizardSessao, ResultadoWizardSessao } from '../components/PokerSessaoWizard'
+import { PokerJogoSessaoModal, totaisJogoSessao } from '../components/PokerJogoSessaoModal'
+import type { ModoJogoSessao } from '../components/PokerJogoSessaoModal'
+import {
+  carregarHierarquiaPoker,
+  criarJogoPoker,
+  criarSessaoClubePoker,
+  derivarFormatoAntigo,
+  encerrarSessaoClubePoker,
+  excluirJogoPoker,
+  excluirSessaoClubePoker,
+  finalizarJogoPoker,
+  inserirMovimentoPoker,
+  jogoParaVisao,
+  lancamentosDoJogoDB,
+  sessaoParaVisao,
+  totaisSessaoDB
+} from '../services/pokerSessoesService'
+import type { SessaoClubePokerDB } from '../services/pokerSessoesService'
 
 const MESES_ABREVIADOS = ['jan', 'fev', 'mar', 'abr', 'mai', 'jun', 'jul', 'ago', 'set', 'out', 'nov', 'dez']
 const MESES = ['Janeiro', 'Fevereiro', 'Março', 'Abril', 'Maio', 'Junho', 'Julho', 'Agosto', 'Setembro', 'Outubro', 'Novembro', 'Dezembro']
@@ -287,20 +291,43 @@ function LogoClube({ nome, cor, logo, tamanho }: { nome: string; cor: string; lo
   </View>
 }
 
+// Navegação do Poker em dois níveis: três menus principais e, dentro de cada um, as sub-abas.
+type VisualizacaoPoker = 'resumido' | 'graficos' | 'sessoes' | 'calc' | 'quiz' | 'agenda'
+type GrupoPoker = 'sessoes' | 'ferramentas' | 'agenda'
+type IconePoker = ComponentProps<typeof Ionicons>['name']
+
+const MENUS_POKER: { grupo: GrupoPoker; label: string; icone: IconePoker; abas: { valor: VisualizacaoPoker; label: string; icone: IconePoker }[] }[] = [
+  { grupo: 'sessoes', label: 'Sessões', icone: 'list-outline', abas: [
+    { valor: 'resumido', label: 'Sessões', icone: 'list-outline' },
+    { valor: 'graficos', label: 'Gráficos', icone: 'stats-chart-outline' }
+  ] },
+  { grupo: 'ferramentas', label: 'Ferramentas', icone: 'construct-outline', abas: [
+    { valor: 'calc', label: 'Calculadora', icone: 'calculator-outline' },
+    { valor: 'quiz', label: 'Learn', icone: 'school-outline' }
+  ] },
+  { grupo: 'agenda', label: 'Agenda', icone: 'calendar-outline', abas: [
+    { valor: 'agenda', label: 'Agenda', icone: 'calendar-outline' }
+  ] }
+]
+
+const grupoDaVisualizacao = (v: VisualizacaoPoker): GrupoPoker =>
+  MENUS_POKER.find((menu) => menu.abas.some((aba) => aba.valor === v))?.grupo ?? 'sessoes'
+
 export function PokerScreen() {
   const desktop = useLayoutMode().modo === 'desktop'
-  const [visualizacaoSessoes, setVisualizacaoSessoes] = useState<'resumido' | 'graficos' | 'sessoes' | 'calc' | 'quiz' | 'agenda'>('resumido')
+  const [visualizacaoSessoes, setVisualizacaoSessoes] = useState<VisualizacaoPoker>('resumido')
+  // Última sub-aba aberta em cada menu, para voltar nela ao trocar de menu.
+  const ultimaAbaPorGrupo = useRef<Record<GrupoPoker, VisualizacaoPoker>>({ sessoes: 'resumido', ferramentas: 'calc', agenda: 'agenda' })
+  const abrirVisualizacao = (v: VisualizacaoPoker) => {
+    ultimaAbaPorGrupo.current[grupoDaVisualizacao(v)] = v
+    setVisualizacaoSessoes(v)
+  }
+  const grupoAtivo = grupoDaVisualizacao(visualizacaoSessoes)
+  const menuAtivo = MENUS_POKER.find((menu) => menu.grupo === grupoAtivo) ?? MENUS_POKER[0]
   const [focoLearn, setFocoLearn] = useState(false)
   // Aba única de sessões: cada dia abre (detalhe) ou fecha (resumo). Sem escolha manual, dia aberto começa expandido e dia travado começa recolhido.
-  const [diasExpandidos, setDiasExpandidos] = useState<Record<string, boolean>>({})
   // Texto digitado nos campos com cara de texto (buy-in, taxa, cashout) até salvar ao sair do campo.
-  const [rascunhos, setRascunhos] = useState<Record<string, string>>({})
   const [menuAcoes, setMenuAcoes] = useState<{ titulo: string; acoes: AcaoMenuPoker[] } | null>(null)
-  // No computador, o dia expandido mostra os locais de cada sessão lado a lado.
-  const detalheDesktop = desktop
-  // Colunas de valores mais largas no computador, para a tabela não ficar espremida à direita.
-  const colBuyIn = detalheDesktop ? 150 : 82
-  const colTaxa = detalheDesktop ? 120 : 76
   const [ordenacaoResultadoGrafico, setOrdenacaoResultadoGrafico] = useState<'data_desc' | 'data_asc' | 'resultado_desc' | 'resultado_asc'>('data_desc')
   const [lancamentos, setLancamentos] = useState<LancamentoPoker[]>(LANCAMENTOS_POKER_INICIAIS)
   const [cashouts, setCashouts] = useState<CashoutsPokerMap>({})
@@ -328,58 +355,46 @@ export function PokerScreen() {
   const [loading, setLoading] = useState(true)
   const [refreshing, setRefreshing] = useState(false)
 
-  // Modal para Nova Entrada / Edição de Linha
-  const [modalNovoVisible, setModalNovoVisible] = useState(false)
+  // Modal Nova sessão (data e clube)
   const [modalNovaSessaoVisible, setModalNovaSessaoVisible] = useState(false)
-  const [alvoLancamento, setAlvoLancamento] = useState<{ dataCartao: string; local: string } | null>(null)
-  const [itemEditando, setItemEditando] = useState<LancamentoPoker | null>(null)
-  const [itemExcluirConfirmar, setItemExcluirConfirmar] = useState<LancamentoPoker | null>(null)
-  const [sessaoExcluirConfirmar, setSessaoExcluirConfirmar] = useState<{ dataCartao: string; mesBase: string; itens: LancamentoPoker[] } | null>(null)
-  const [localSessaoExcluirConfirmar, setLocalSessaoExcluirConfirmar] = useState<{ dataCartao: string; mesBase: string; local: string; itens: LancamentoPoker[] } | null>(null)
-  const [menuAdicionarLocalAberto, setMenuAdicionarLocalAberto] = useState<string | null>(null)
 
-  // Modal para Dropdown Verde (Local ou Cartão)
-  const [modalDropdownVisible, setModalDropdownVisible] = useState(false)
-  const [formDropdownAberto, setFormDropdownAberto] = useState<'mesBase' | 'cartao' | 'local' | null>(null)
-  const [dropdownConfig, setDropdownConfig] = useState<{
-    itemId: string
-    tipo: 'cartao' | 'local'
-    opcoes: string[]
-  } | null>(null)
-  const [novoItemCadastroTexto, setNovoItemCadastroTexto] = useState('')
-
-  // Modal para Editar CASHout por Local
-  const [modalCashoutVisible, setModalCashoutVisible] = useState(false)
-  const [cashoutDataAlvo, setCashoutDataAlvo] = useState('')
-  const [cashoutMesBaseAlvo, setCashoutMesBaseAlvo] = useState('')
-  const [cashoutInputsPorLocal, setCashoutInputsPorLocal] = useState<Record<string, string>>({})
-  const [cashoutValoresAnteriores, setCashoutValoresAnteriores] = useState<Record<string, string>>({})
-  const [salvandoCashout, setSalvandoCashout] = useState(false)
-
-  // Modal para Editar Taxa %
-
-  // Formulário de Nova Entrada
+  // Formulário da Nova sessão
   const [formMesBase, setFormMesBase] = useState(mesBaseHojeKey())
   const [formDataCartao, setFormDataCartao] = useState(dataPokerHoje())
   const [calendarioAberto, setCalendarioAberto] = useState(false)
   const [mesCalendario, setMesCalendario] = useState(mesBaseHojeKey())
-  const [formCartao, setFormCartao] = useState('')
   const [formLocal, setFormLocal] = useState('MonteCarlo')
-  const [formValor, setFormValor] = useState('')
-  const [formTaxa, setFormTaxa] = useState('')
-  const [aplicarTaxa, setAplicarTaxa] = useState(true)
+
+  // Sessões gravadas no banco (Sessão → Jogos → Movimentos).
+  const [sessoesDB, setSessoesDB] = useState<SessaoClubePokerDB[]>([])
+  const [sessaoDBExcluir, setSessaoDBExcluir] = useState<SessaoClubePokerDB | null>(null)
+  const [sessoesExpandidas, setSessoesExpandidas] = useState<Record<string, boolean>>({})
+  // "Encerrar clube": fecha o clube atual e abre outro na mesma sessão (mesmo dia).
+  const [trocaClubeAberta, setTrocaClubeAberta] = useState(false)
+  const [novoClubeSessao, setNovoClubeSessao] = useState('')
+  const [trocandoClube, setTrocandoClube] = useState(false)
+  // Sessão ativa: só uma por vez (o banco também garante). Enquanto existir, a aba Sessões mostra apenas ela.
+  const sessaoAtivaDB = useMemo(() => sessoesDB.find((sessao) => sessao.status === 'ativa') || null, [sessoesDB])
+  const sessaoAtiva = useMemo<SessaoPokerAtiva | null>(() => sessaoAtivaDB ? sessaoParaVisao(sessaoAtivaDB) : null, [sessaoAtivaDB])
+  const aplicarHierarquia = (hierarquia: SessaoClubePokerDB[]) => {
+    setSessoesDB(hierarquia)
+    const derivado = derivarFormatoAntigo(hierarquia)
+    setLancamentos(derivado.lancamentos)
+    setCashouts(derivado.cashouts)
+  }
+  const recarregarSessoesPoker = async () => aplicarHierarquia(await carregarHierarquiaPoker())
+  // Assistente de 4 etapas (modalidade, jogo, buy-in, pagamento) da sessão ativa.
+  const [wizardContexto, setWizardContexto] = useState<ContextoWizardSessao | null>(null)
+  // Jogo aberto no modal de detalhes / cashout parcial / finalizar.
+  const [modalJogo, setModalJogo] = useState<{ jogoId: string; modo: ModoJogoSessao } | null>(null)
+  const [encerrarSessaoConfirmar, setEncerrarSessaoConfirmar] = useState(false)
 
   const carregar = useCallback(async () => {
     try {
-      const data = await carregarLancamentosPoker()
-      setLancamentos(data)
-      try {
-        setCashouts(await sincronizarCashoutsPoker())
-      } catch (erro) {
-        console.warn('Não foi possível atualizar os cashouts do Supabase:', erro)
-        setCashouts(carregarCashoutsPoker())
-      }
-      setDiasBloqueados(await carregarDiasPokerBloqueados())
+      aplicarHierarquia(await carregarHierarquiaPoker())
+      // A sessão ativa agora fica no banco; limpa a cópia antiga do aparelho.
+      salvarSessaoPokerAtiva(null)
+      setDiasBloqueados({})
       setTaxaPadraoPercentual(carregarTaxaPadraoPoker())
       setFormatoNegativoPoker(carregarFormatoNegativoPoker())
       const configuracoesSincronizadas = await sincronizarConfiguracoesLocaisPoker().catch(() => carregarConfiguracoesLocaisPoker())
@@ -395,7 +410,7 @@ export function PokerScreen() {
       } else {
         setCartoesCredito((cartoesCreditoSalvos as CartaoCredito[]) || [])
       }
-      setSessoesSalvas(await carregarSessoesPoker())
+      setSessoesSalvas([])
       try {
         setMetadadosContagemFotos(await carregarMetadadosContagemFotosPoker())
       } catch (erro) {
@@ -453,7 +468,6 @@ export function PokerScreen() {
     })
   }, [lancamentos, mesFiltro])
 
-  const opcoesMesBase = useMemo(() => [mesBaseHojeKey(), proximoMesBaseKey()].map((valor) => ({ valor, label: rotuloMesBase(valor) })), [])
   const opcoesFiltroMesBase = useMemo(() => Array.from(new Set([
     ...lancamentos.map((item) => chaveMesSessao(item.data_cartao, item.mes_base)),
     ...sessoesSalvas.map((sessao) => chaveMesSessao(sessao.data_cartao, sessao.mes_base))
@@ -592,221 +606,220 @@ export function PokerScreen() {
   const maiorResultadoGraficos = Math.max(1, ...dadosGraficosSessoes.map((sessao) => Math.abs(sessao.net)))
   const maiorResultadoLocalGraficos = Math.max(1, ...dadosGraficosLocais.map((local) => Math.abs(local.net)))
 
-  // ==========================================
-  // HANDLERS CASHOUT POR LOCAL
-  // ==========================================
-  const abrirModalCashout = (dataCartao: string, itensDaSessao: LancamentoPoker[], mesBase: string) => {
-    setCashoutDataAlvo(dataCartao)
-    setCashoutMesBaseAlvo(mesBase)
-
-    // O modal mostra somente os locais que tiveram lançamentos nesta sessão.
-    const valoresSalvos = obterCashoutPokerSessao(cashouts, dataCartao, mesBase) || {}
-    const inputsIniciais: Record<string, string> = {}
-
-    const locaisDaSessao = ordenarLocaisPorCadastro(
-      Array.from(new Set(
-        itensDaSessao
-          .map((item) => item.local?.trim())
-          .filter((local): local is string => Boolean(local))
-          .map((local) => nomeLocalCanonico(local, configuracoesLocais))
-      )),
-      configuracoesLocais
-    )
-    locaisDaSessao.forEach((loc) => {
-      const nomesEquivalentes = Object.keys(valoresSalvos).filter((nome) => nome !== 'Total' && nome !== '__formas' && nomeLocalCanonico(nome, configuracoesLocais) === loc)
-      const v = nomesEquivalentes.reduce((total, nome) => total + (Number(valoresSalvos[nome]) || 0), 0)
-      inputsIniciais[loc] = v > 0 ? String(v) : ''
-    })
-    if (valoresSalvos.Total !== undefined) inputsIniciais.Total = Number(valoresSalvos.Total) > 0 ? String(valoresSalvos.Total) : ''
-
-    setCashoutInputsPorLocal(inputsIniciais)
-    setCashoutValoresAnteriores({ ...inputsIniciais })
-    setModalCashoutVisible(true)
-  }
-
-  const handleAlterarInputLocal = (local: string, valorStr: string) => {
-    setCashoutInputsPorLocal((prev) => {
-      const proximo = { ...prev }
-      if (local !== 'Total') delete proximo.Total
-      proximo[local] = valorStr
-      return proximo
-    })
-  }
-
   // Soma automática dos inputs em tempo real no modal
-  const somaCashoutModal = useMemo(() => {
-    const entradasLocais = Object.entries(cashoutInputsPorLocal).filter(([local]) => local !== 'Total')
-    const temValorPorLocal = entradasLocais.some(([, valStr]) => Boolean(valStr.trim()))
-    const entradas = temValorPorLocal ? entradasLocais.map(([, valStr]) => valStr) : [cashoutInputsPorLocal.Total || '']
-    return entradas.reduce((acc, valStr) => {
-      const num = parseFloat((valStr || '').replace(',', '.')) || 0
-      return acc + num
-    }, 0)
-  }, [cashoutInputsPorLocal])
-
-  const salvarCashoutsModal = async () => {
-    if (salvandoCashout) return
-    if (diasBloqueados[cashoutDataAlvo]) {
-      setModalCashoutVisible(false)
-      notify('Dia travado', 'Reabra o dia para editar o cash out.')
-      return
-    }
-    const mapaSalvar: CashoutPorLocal = {}
-    const entradasLocais = Object.entries(cashoutInputsPorLocal).filter(([loc]) => loc !== 'Total')
-    const temValorPorLocal = entradasLocais.some(([, valStr]) => Boolean(valStr.trim()))
-    for (const [loc, valStr] of entradasLocais) {
-      const num = parseFloat((valStr || '').replace(',', '.')) || 0
-      mapaSalvar[loc] = num
-    }
-    if (!temValorPorLocal && cashoutInputsPorLocal.Total !== undefined) {
-      mapaSalvar.Total = parseFloat(cashoutInputsPorLocal.Total.replace(',', '.')) || 0
-    }
-
-    setSalvandoCashout(true)
-    try {
-      const mesBase = cashoutMesBaseAlvo || mesFiltro
-      await salvarCashoutsDaSessao(cashoutDataAlvo, mapaSalvar, mesBase)
-      setCashouts((prev) => ({ ...prev, [chaveCashoutPoker(cashoutDataAlvo, mesBase)]: mapaSalvar }))
-      setModalCashoutVisible(false)
-      notify('CASHout Salvo', `Total de ${formatCurrency(somaCashoutModal)} para ${formatarDataPoker(cashoutDataAlvo, mesBase)}.`)
-    } catch (erro: any) {
-      notify('Não foi possível salvar o cashout', erro?.message || 'Confira sua conexão e tente novamente.')
-    } finally {
-      setSalvandoCashout(false)
-    }
-  }
-
-  // ==========================================
-  // HANDLERS DROPDOWN VERDE
-  // ==========================================
-  const abrirDropdown = (itemId: string, tipo: 'cartao' | 'local') => {
-    const opcoes = tipo === 'cartao'
-      ? Array.from(new Set(cartoesCredito.map((cartao) => cartao.nome)))
-      : locaisCadastrados
-    setDropdownConfig({ itemId, tipo, opcoes })
-    setNovoItemCadastroTexto('')
-    setModalDropdownVisible(true)
-  }
-
-  const abrirDropdownFormulario = (tipo: 'cartao' | 'local') => {
-    setFormDropdownAberto((aberto) => aberto === tipo ? null : tipo)
-  }
-
-  const selecionarOpcaoDropdown = async (valorSelecionado: string) => {
-    if (!dropdownConfig) return
-    const itemAlvo = lancamentos.find((item) => item.id === dropdownConfig.itemId)
-    if (itemAlvo && diasBloqueados[itemAlvo.data_cartao]) {
-      setModalDropdownVisible(false)
-      setDropdownConfig(null)
-      notify('Dia travado', 'Reabra o dia para editar este lançamento.')
-      return
-    }
-
-    const listaAtualizada = lancamentos.map((it) => {
-      if (it.id !== dropdownConfig.itemId) return it
-      if (dropdownConfig.tipo === 'cartao') {
-        return { ...it, cartao_nome: valorSelecionado }
-      } else {
-        let novaTaxa = it.taxa
-        if (valorSelecionado === 'H2' && it.taxa === 0 && it.valor > 0) {
-          novaTaxa = Math.round(((it.valor * (taxaPadraoPercentual / 100)) / (1 + taxaPadraoPercentual / 100)) * 100) / 100
-        }
-        return { ...it, local: valorSelecionado, taxa: novaTaxa }
-      }
-    })
-
-    try {
-      const itemSalvo = listaAtualizada.find((item) => item.id === dropdownConfig.itemId)
-      if (!itemSalvo) return
-      const salvo = await salvarLancamentoPoker(itemSalvo)
-      setLancamentos((atuais) => atuais.map((item) => item.id === salvo.id ? salvo : item))
-      setModalDropdownVisible(false)
-      setDropdownConfig(null)
-    } catch (erro: any) {
-      notify('Alteração não salva', erro?.message || 'Não foi possível sincronizar com o banco. Tente novamente.')
-    }
-  }
-
-  const cadastrarNovoNoDropdown = () => {
-    if (!novoItemCadastroTexto.trim() || !dropdownConfig) return
-    const novo = novoItemCadastroTexto.trim()
-
-    if (dropdownConfig.tipo === 'local') {
-      if (!locaisCadastrados.includes(novo)) {
-        const novosLocais = [...locaisCadastrados, novo]
-        setLocaisCadastrados(novosLocais)
-        salvarLocaisPoker(novosLocais)
-        if (!configuracoesLocais.some((config) => config.nome.toLowerCase() === novo.toLowerCase())) {
-          const novasConfiguracoes = [...configuracoesLocais, { nome: novo, cor: '#475569', aplica_taxa: true, ordem_exibicao: configuracoesLocais.length }]
-          setConfiguracoesLocais(novasConfiguracoes)
-          void salvarConfiguracoesLocaisPoker(novasConfiguracoes)
-        }
-      }
-    }
-
-    selecionarOpcaoDropdown(novo)
-  }
-
-  // ==========================================
-  // HANDLERS ENTRADAS (BUY-IN)
-  // ==========================================
-  const selecionarCartaoFormulario = (nome: string) => {
-    setFormCartao(nome)
-    const cartao = cartoesCredito.find((item) => item.nome.toLowerCase() === nome.trim().toLowerCase())
-    if (cartao) setFormMesBase(sugerirMesFatura(cartao.dia_fechamento))
-  }
-
-  const abrirModalNovo = (dataSessaoSugerida?: string, localSugerido?: string) => {
-    setItemEditando(null)
-    setFormDropdownAberto(null)
-    const baseInicial = mesBaseHojeKey()
-    const dataInicial = dataSessaoSugerida || dataPokerHoje()
-    setFormMesBase(baseInicial)
-    setFormDataCartao(dataInicial)
-    setMesCalendario(chaveMesDaDataCartao(dataInicial, baseInicial))
-    setCalendarioAberto(false)
-    setFormCartao('')
-    const localInicial = localSugerido || locaisCadastrados[0] || 'MonteCarlo'
-    const configLocalInicial = configuracoesLocais.find((config) => config.nome.toLowerCase() === localInicial.toLowerCase())
-    setFormLocal(localInicial)
-    setAlvoLancamento(dataSessaoSugerida ? { dataCartao: dataInicial, local: localInicial } : null)
-    setFormValor('')
-    setAplicarTaxa(configLocalInicial?.aplica_taxa ?? true)
-    setFormTaxa('')
-    setModalNovoVisible(true)
-  }
-
   const abrirNovaSessao = () => {
+    if (sessaoAtiva) {
+      notify('Sessão ativa', 'Já existe uma sessão ativa. Encerre-a antes de abrir outra.')
+      return
+    }
     setFormMesBase(mesBaseHojeKey())
     setFormDataCartao(dataPokerHoje())
-    setFormLocal(locaisCadastrados[0] || 'MonteCarlo')
     setMesCalendario(mesBaseHojeKey())
     setCalendarioAberto(false)
+    setFormLocal(locaisCadastrados[0] || 'MonteCarlo')
     setModalNovaSessaoVisible(true)
   }
 
   const confirmarNovaSessao = async () => {
-    try {
-      const mesSessao = chaveMesSessao(formDataCartao, mesBaseHojeKey())
-      const sessao = await salvarSessaoPoker(mesSessao, formDataCartao, formLocal)
-      setSessoesSalvas((anteriores) => {
-        const idx = anteriores.findIndex((s) => s.mes_base === sessao.mes_base && s.data_cartao === sessao.data_cartao)
-        return idx < 0 ? [...anteriores, sessao] : anteriores.map((s, i) => i === idx ? sessao : s)
-      })
+    if (sessaoAtiva) {
       setModalNovaSessaoVisible(false)
-      notify('Sessão criada', `Sessão aberta em ${formLocal}.`)
-    } catch (erro: any) { notify('Não foi possível criar a sessão', erro?.message || 'Tente novamente.') }
+      notify('Sessão ativa', 'Já existe uma sessão ativa. Encerre-a antes de abrir outra.')
+      return
+    }
+    if (!formLocal.trim()) {
+      notify('Atenção', 'Escolha o clube da sessão.')
+      return
+    }
+    const dataISO = dataSessaoCanonica(formDataCartao, mesBaseHojeKey())
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(dataISO)) {
+      notify('Atenção', 'Escolha uma data válida para a sessão.')
+      return
+    }
+    try {
+      const id = await criarSessaoClubePoker({ data: dataISO, mes_base: dataISO.slice(0, 7), local: formLocal })
+      await recarregarSessoesPoker()
+      setModalNovaSessaoVisible(false)
+      const nova: SessaoPokerAtiva = { id, data_cartao: dataISO, mes_base: dataISO.slice(0, 7), local: formLocal, iniciada_em: new Date().toISOString(), jogos: [] }
+      // Logo após abrir a sessão, já pergunta o que vai ser jogado.
+      setTimeout(() => abrirWizardSessao(nova), 250)
+    } catch (erro: any) {
+      notify('Sessão não aberta', erro?.message || 'Não foi possível salvar no banco. Tente novamente.')
+    }
   }
 
-  const adicionarLocalSessao = async (mesBase: string, dataCartao: string, local: string) => {
-    if (diasBloqueados[dataCartao]) { notify('Dia travado', 'Reabra o dia para adicionar um local.'); return }
+  const chaveSessaoAtiva = sessaoAtiva ? sessaoAtiva.data_cartao : ''
+  // Clube escolhido ao abrir a sessão.
+  const clubeSessaoAtiva = (sessao: SessaoPokerAtiva) => sessao.local || locaisCadastrados[0] || 'MonteCarlo'
+
+  const abrirWizardSessao = (sessao: SessaoPokerAtiva | null = sessaoAtiva, jogoExistente?: JogoSessaoPokerAtiva) => {
+    if (!sessao) { abrirNovaSessao(); return }
+    const dataISO = dataSessaoCanonica(sessao.data_cartao, sessao.mes_base)
+    setWizardContexto({
+      dataISO,
+      dataTexto: formatarDataPoker(sessao.data_cartao, sessao.mes_base),
+      mesSessao: dataISO.slice(0, 7),
+      local: clubeSessaoAtiva(sessao),
+      jogoExistente
+    })
+  }
+
+  // Grava a entrada do assistente (buy-in, late, rebuy, add-on ou fichas) no jogo da sessão ativa.
+  const confirmarWizardSessao = async (resultado: ResultadoWizardSessao) => {
+    const sessao = sessaoAtiva
+    if (!sessao?.id) { setWizardContexto(null); return }
+    let jogoCriado: string | null = null
     try {
-      const sessao = await salvarSessaoPoker(mesBase, dataCartao, local)
-      setSessoesSalvas((anteriores) => {
-        const idx = anteriores.findIndex((s) => s.mes_base === sessao.mes_base && s.data_cartao === sessao.data_cartao)
-        return idx < 0 ? [...anteriores, sessao] : anteriores.map((s, i) => i === idx ? sessao : s)
+      let jogoId = resultado.jogoExistenteId
+      if (!jogoId) {
+        jogoId = await criarJogoPoker({
+          sessao_id: sessao.id,
+          modalidade: resultado.modalidade,
+          variante: resultado.variante,
+          torneio_id: resultado.torneio_id,
+          torneio_nome: resultado.torneio_nome,
+          torneio_hora: resultado.torneio_hora,
+          valores: resultado.torneio_valores ? { ...resultado.torneio_valores, double_late: resultado.torneio_double_late } : undefined,
+          ordem: sessao.jogos.length
+        })
+        jogoCriado = jogoId
+      }
+      await inserirMovimentoPoker({
+        jogo_id: jogoId,
+        tipo: 'entrada',
+        subtipo: resultado.subtipo,
+        descricao: resultado.descricao,
+        valor: resultado.valor,
+        taxa_cartao: resultado.taxaCartao,
+        forma_pagamento: resultado.forma,
+        cartao_nome: resultado.cartao_nome,
+        mes_base: resultado.mes_base
       })
-    } catch (erro: any) { notify('Não foi possível adicionar o local', erro?.message || 'Tente novamente.') }
+      await recarregarSessoesPoker()
+      setWizardContexto(null)
+      notify('Lançado na sessão', `${resultado.descricao} de R$ ${formatValorKpi(resultado.valor)} em ${dadosVisuaisLocal(resultado.local).nome}.`)
+    } catch (erro: any) {
+      // Não deixa um jogo vazio para trás se a entrada não foi gravada.
+      if (jogoCriado) await excluirJogoPoker(jogoCriado).catch(() => undefined)
+      notify('Lançamento não salvo', erro?.message || 'Não foi possível sincronizar com o banco. Tente novamente.')
+      throw erro
+    }
+  }
+
+  const encerrarSessaoAtiva = async () => {
+    const atual = sessaoAtiva
+    if (atual?.jogos.some((jogo) => !jogo.finalizado_em && lancamentosDoJogo(jogo).length > 0)) return
+    setEncerrarSessaoConfirmar(false)
+    if (!atual?.id) return
+    try {
+      await encerrarSessaoClubePoker(atual.id)
+      await recarregarSessoesPoker()
+      // Volta para o mês da sessão, já com o resultado dela somado ao KPI.
+      setMesFiltro(chaveSessaoAtiva ? chaveSessaoAtiva.slice(0, 7) : mesBaseHojeKey())
+      notify('Sessão encerrada', 'O resultado do mês e as sessões anteriores voltaram a aparecer.')
+    } catch (erro: any) {
+      notify('Sessão não encerrada', erro?.message || 'Confira sua conexão e tente novamente.')
+    }
+  }
+
+  // Clubes já encerrados no mesmo dia da sessão ativa.
+  const clubesEncerradosDaSessao = sessaoAtiva
+    ? sessoesDB.filter((sessao) => sessao.status === 'encerrada' && sessao.data === sessaoAtiva.data_cartao)
+      .sort((a, b) => a.iniciada_em.localeCompare(b.iniciada_em))
+    : []
+
+  const abrirTrocaClube = () => {
+    if (!sessaoAtiva) return
+    const atual = nomeLocalCanonico(clubeSessaoAtiva(sessaoAtiva), configuracoesLocais)
+    setNovoClubeSessao(locaisCadastrados.find((local) => nomeLocalCanonico(local, configuracoesLocais) !== atual) || '')
+    setTrocaClubeAberta(true)
+  }
+
+  const confirmarTrocaClube = async () => {
+    const atual = sessaoAtiva
+    if (!atual?.id || !novoClubeSessao || trocandoClube) return
+    const jogosAbertos = atual.jogos.filter((jogo) => !jogo.finalizado_em && lancamentosDoJogo(jogo).length > 0).length
+    if (jogosAbertos > 0) {
+      notify('Jogos em andamento', `Finalize ${jogosAbertos === 1 ? 'o jogo ativo' : `os ${jogosAbertos} jogos ativos`} deste clube antes de trocar de clube.`)
+      return
+    }
+    setTrocandoClube(true)
+    try {
+      await encerrarSessaoClubePoker(atual.id)
+      const id = await criarSessaoClubePoker({ data: atual.data_cartao, mes_base: atual.mes_base, local: novoClubeSessao })
+      await recarregarSessoesPoker()
+      setTrocaClubeAberta(false)
+      const nova: SessaoPokerAtiva = { id, data_cartao: atual.data_cartao, mes_base: atual.mes_base, local: novoClubeSessao, iniciada_em: new Date().toISOString(), jogos: [] }
+      setTimeout(() => abrirWizardSessao(nova), 250)
+    } catch (erro: any) {
+      await recarregarSessoesPoker().catch(() => undefined)
+      notify('Clube não trocado', erro?.message || 'Confira sua conexão e tente novamente.')
+    } finally {
+      setTrocandoClube(false)
+    }
+  }
+
+  const confirmarExclusaoSessaoDB = async () => {
+    const alvo = sessaoDBExcluir
+    setSessaoDBExcluir(null)
+    if (!alvo) return
+    try {
+      await excluirSessaoClubePoker(alvo.id)
+      await recarregarSessoesPoker()
+    } catch (erro: any) {
+      notify('Sessão não excluída', erro?.message || 'Confira sua conexão e tente novamente.')
+    }
+  }
+
+  const rotuloJogoSessao = (jogo: JogoSessaoPokerAtiva) => {
+    const clube = dadosVisuaisLocal(jogo.local).nome
+    if (jogo.tipo === 'cash') return `Cash ${rotuloVarianteCash(jogo.variante)} · ${clube}`.replace('  ', ' ')
+    const nome = jogo.torneio_nome || 'Torneio'
+    return `${jogo.torneio_hora ? `${jogo.torneio_hora} ` : ''}${nome} · ${clube}`
+  }
+  const lancamentosDoJogo = (jogo: JogoSessaoPokerAtiva) => {
+    const ids = new Set([jogo.lancamento_id, ...(jogo.lancamento_ids || [])].filter(Boolean))
+    return lancamentos.filter((item) => ids.has(item.id))
+  }
+
+  const adicionarCashoutParcialJogo = async (jogoId: string, valor: number) => {
+    const jogo = sessaoAtiva?.jogos.find((item) => item.id === jogoId)
+    if (!jogo || valor <= 0) return
+    try {
+      await inserirMovimentoPoker({ jogo_id: jogoId, tipo: 'cashout', subtipo: 'cashout_parcial', descricao: 'Cashout parcial', valor, mes_base: sessaoAtiva?.mes_base })
+      await recarregarSessoesPoker()
+      setModalJogo(null)
+      notify('Cashout parcial salvo', `R$ ${formatValorKpi(valor)} salvos em ${dadosVisuaisLocal(jogo.local).nome}. O jogo continua ativo.`)
+    } catch (erro: any) {
+      notify('Cashout não salvo', erro?.message || 'Confira sua conexão e tente novamente.')
+      throw erro
+    }
+  }
+
+  const finalizarJogoSessao = async (jogoId: string, dados: { itm?: boolean; valor: number }) => {
+    const jogo = sessaoAtiva?.jogos.find((item) => item.id === jogoId)
+    if (!jogo) return
+    const torneio = jogo.tipo === 'torneio'
+    try {
+      if (dados.valor > 0) {
+        await inserirMovimentoPoker({
+          jogo_id: jogoId,
+          tipo: 'cashout',
+          subtipo: torneio ? 'premio_itm' : 'cashout_final',
+          descricao: torneio ? 'Prêmio (ITM)' : 'Cashout final',
+          valor: dados.valor,
+          mes_base: sessaoAtiva?.mes_base
+        })
+      }
+      await finalizarJogoPoker(jogoId, torneio ? Boolean(dados.itm) : null)
+      await recarregarSessoesPoker()
+      setModalJogo(null)
+      notify('Jogo finalizado', torneio
+        ? (dados.itm ? `ITM de R$ ${formatValorKpi(dados.valor)} lançado no cashout.` : 'Torneio encerrado sem ITM.')
+        : `Cashout total do cash: R$ ${formatValorKpi(totaisJogoSessao(jogo, lancamentosDoJogo(jogo)).totalParciais + dados.valor)}.`)
+    } catch (erro: any) {
+      notify('Não foi possível finalizar', erro?.message || 'Confira sua conexão e tente novamente.')
+      throw erro
+    }
   }
 
   const anexarFotosLocal = async (mesBase: string, dataCartao: string, local: string) => {
@@ -880,193 +893,28 @@ export function PokerScreen() {
     }
   }
 
-  const abrirModalEditar = (item: LancamentoPoker) => {
-    if (diasBloqueados[item.data_cartao]) {
-      notify('Dia travado', 'Reabra o dia para editar este lançamento.')
-      return
-    }
-    setItemEditando(item)
-    setFormDropdownAberto(null)
-    setFormMesBase(normalizarMesBase(item.mes_base) || mesBaseHojeKey())
-    setFormDataCartao(item.data_cartao)
-    setMesCalendario(chaveMesDaDataCartao(item.data_cartao, item.mes_base))
-    setCalendarioAberto(false)
-    setFormCartao(item.cartao_nome)
-    setFormLocal(item.local)
-    setAlvoLancamento({ dataCartao: item.data_cartao, local: item.local })
-    setFormValor(item.valor > 0 ? item.valor.toString().replace('.', ',') : '')
-    const temTaxa = Number(item.taxa) > 0
-    setAplicarTaxa(temTaxa)
-    setFormTaxa(temTaxa ? Number(item.taxa).toFixed(2).replace('.', ',') : '0,00')
-    setModalNovoVisible(true)
-  }
-
-  const handleMudarValor = (valStr: string) => {
-    setFormValor(valStr)
-    const v = parseFloat(valStr.replace(',', '.')) || 0
-    if (aplicarTaxa && v > 0) {
-      const calculada = Math.round((v * (taxaPadraoPercentual / 100)) * 100) / 100
-      setFormTaxa(calculada.toFixed(2).replace('.', ','))
-    } else {
-      setFormTaxa('0,00')
-    }
-  }
-
-  const handleToggleTaxa = (novoStatus: boolean) => {
-    setAplicarTaxa(novoStatus)
-    const v = parseFloat(formValor.replace(',', '.')) || 0
-    if (novoStatus && v > 0) {
-      const calculada = Math.round((v * (taxaPadraoPercentual / 100)) * 100) / 100
-      setFormTaxa(calculada.toFixed(2).replace('.', ','))
-    } else {
-      setFormTaxa('0,00')
-    }
-  }
-
-  const selecionarLocalNovaEntrada = (local: string) => {
-    setFormLocal(local)
-    const config = configuracoesLocais.find((item) => item.nome.toLowerCase() === local.toLowerCase() || item.aliases?.some((alias) => alias.toLowerCase() === local.toLowerCase()))
-    const aplica = config?.aplica_taxa ?? true
-    setAplicarTaxa(aplica)
-    const valor = parseFloat(formValor.replace(',', '.')) || 0
-    setFormTaxa(aplica && valor > 0 ? (Math.round(valor * (taxaPadraoPercentual / 100) * 100) / 100).toFixed(2).replace('.', ',') : '0,00')
-  }
-
-  const salvarEntrada = async () => {
-    const dataAlvo = itemEditando?.data_cartao || alvoLancamento?.dataCartao || formDataCartao
-    if (diasBloqueados[dataAlvo]) {
-      notify('Dia travado', 'Reabra o dia para editar este lançamento.')
-      return
-    }
-    const v = parseFloat(formValor.replace(',', '.')) || 0
-    let tx = 0
-    if (aplicarTaxa) {
-      tx = parseFloat(formTaxa.replace(/[^\d,.-]/g, '').replace(',', '.')) || 0
-      if (tx <= 0 && v > 0) {
-        tx = Math.round((v * (taxaPadraoPercentual / 100)) * 100) / 100
-      }
-    }
-
-    if (v <= 0) {
-      notify('Atenção', 'Informe um valor válido.')
-      return
-    }
-    if (!itemEditando && !formCartao.trim()) {
-      notify('Atenção', 'Selecione ou informe o cartão.')
-      return
-    }
-
-    const itemSalvo: LancamentoPoker = {
-      id: itemEditando ? itemEditando.id : gerarUuidPoker(),
-      ordem: itemEditando?.ordem ?? Math.floor(Date.now() / 1000),
-      mes_base: formMesBase.trim() || mesBaseHojeKey(),
-      data_cartao: itemEditando?.data_cartao || alvoLancamento?.dataCartao || formDataCartao.trim() || '31/out',
-      cartao_nome: formCartao.trim(),
-      local: itemEditando?.local || alvoLancamento?.local || formLocal.trim() || 'MonteCarlo',
-      valor: v,
-      taxa: tx
-    }
-
-    let listaAtualizada: LancamentoPoker[]
-    if (itemEditando) {
-      listaAtualizada = lancamentos.map((it) => (it.id === itemEditando.id ? itemSalvo : it))
-    } else {
-      listaAtualizada = [...lancamentos, itemSalvo]
-    }
-    listaAtualizada.sort(compararLancamentosRecentes)
-
-    try {
-      const salvo = await salvarLancamentoPoker(itemSalvo)
-      setLancamentos((atuais) => atuais.some((item) => item.id === salvo.id)
-        ? atuais.map((item) => item.id === salvo.id ? salvo : item)
-        : [...atuais, salvo].sort(compararLancamentosRecentes))
-      setModalNovoVisible(false)
-      notify('Sucesso', 'Lançamento salvo na sessão.')
-    } catch (erro: any) {
-      notify('Alteração não salva', erro?.message || 'Não foi possível sincronizar com o banco. Tente novamente.')
-    }
-  }
-
-  const excluirEntrada = async (id: string) => {
-    const item = lancamentos.find((it) => it.id === id)
-    if (item && diasBloqueados[item.data_cartao]) {
-      notify('Dia travado', 'Reabra o dia para excluir este lançamento.')
-      return
-    }
-    try {
-      await excluirLancamentoPoker(id)
-      setLancamentos((anteriores) => anteriores.filter((it) => it.id !== id))
-      setModalNovoVisible(false)
-      notify('Excluído', 'Lançamento removido.')
-    } catch (erro: any) {
-      notify('Não foi possível excluir', erro?.message || 'Reabra o dia e tente novamente.')
-    }
-  }
-
-  const alternarBloqueioDia = async (dataCartao: string, travado: boolean) => {
-    try {
-      await definirDiaPokerBloqueado(dataCartao, travado)
-      setDiasBloqueados((atuais) => {
-        const novos = { ...atuais }
-        if (travado) novos[dataCartao] = true
-        else delete novos[dataCartao]
-        return novos
-      })
-      notify(travado ? 'Dia travado' : 'Dia reaberto', travado ? 'Os lançamentos deste dia não podem ser excluídos.' : 'Os lançamentos podem ser excluídos novamente.')
-    } catch (erro: any) {
-      notify('Não foi possível alterar o cadeado', erro?.message || 'Tente novamente.')
-    }
-  }
-
-  const excluirSessaoCompleta = async (dataCartao: string, mesBase: string) => {
-    if (diasBloqueados[dataCartao]) {
-      notify('Dia travado', 'Reabra o dia antes de excluir a sessão.')
-      return
-    }
-    try {
-      await excluirSessaoPokerService(dataCartao, mesBase)
-      const dataAlvoCanonica = dataSessaoCanonica(dataCartao, mesBase)
-      setLancamentos((anteriores) => anteriores.filter((item) => dataSessaoCanonica(item.data_cartao, item.mes_base) !== dataAlvoCanonica))
-      setSessoesSalvas((anteriores) => anteriores.filter((sessao) => dataSessaoCanonica(sessao.data_cartao, sessao.mes_base) !== dataAlvoCanonica))
-      setCashouts((anteriores) => {
-        const novos = { ...anteriores }
-        Object.keys(novos).filter((key) => key === dataCartao || key.endsWith(`|${dataCartao}`)).forEach((key) => delete novos[key])
-        return novos
-      })
-      notify('Sessão excluída', 'Os lançamentos e o cash out deste dia foram removidos.')
-    } catch (erro: any) {
-      notify('Não foi possível excluir a sessão', erro?.message || 'Reabra o dia e tente novamente.')
-    }
-  }
-
-  const excluirLocalSessao = async (alvo: { dataCartao: string; mesBase: string; local: string; itens: LancamentoPoker[] }) => {
-    if (diasBloqueados[alvo.dataCartao]) {
-      notify('Dia travado', 'Reabra o dia para excluir este local.')
-      return
-    }
-    try {
-      await excluirLocalSessaoPokerService(alvo.mesBase, alvo.dataCartao, alvo.local)
-      const dataAlvoCanonica = dataSessaoCanonica(alvo.dataCartao, alvo.mesBase)
-      setLancamentos((anteriores) => anteriores.filter((item) => dataSessaoCanonica(item.data_cartao, item.mes_base) !== dataAlvoCanonica || item.local !== alvo.local))
-      setSessoesSalvas((anteriores) => anteriores.map((sessao) => dataSessaoCanonica(sessao.data_cartao, sessao.mes_base) === dataAlvoCanonica
-        ? { ...sessao, locais: sessao.locais.filter((local) => local !== alvo.local) }
-        : sessao))
-      setCashouts(carregarCashoutsPoker())
-      notify('Local excluído', `${alvo.local} e seus lançamentos foram removidos da sessão.`)
-    } catch (erro: any) {
-      notify('Não foi possível excluir o local', erro?.message || 'Reabra o dia e tente novamente.')
-    }
-  }
-
   // ==========================================
   // ABA SESSÕES: edição direta (buy-in, taxa, cashout), menus ⋯ e navegação de mês
   // ==========================================
-  const sessoesNoLucro = sessoesAgrupadas.filter((sessao) => {
-    const buyIn = sessao.itens.reduce((s, it) => s + (Number(it.valor) || 0), 0)
-    const taxas = sessao.itens.reduce((s, it) => s + (Number(it.taxa) || 0), 0)
-    return obterTotalCashoutSessao(obterCashoutPokerSessao(cashouts, sessao.data, sessao.mesBase)) - buyIn - taxas > 0.004
-  }).length
-
+  const sessoesListadas = useMemo(() => sessoesDB.filter((sessao) => sessao.status === 'encerrada'
+    && (mesFiltro === 'Todos' || sessao.data.slice(0, 7) === normalizarMesBase(mesFiltro))), [sessoesDB, mesFiltro])
+  // Uma sessão = um dia; cada clube jogado no dia fica dentro dela.
+  const diasListados = useMemo(() => {
+    const mapa = new Map<string, { data: string; clubes: SessaoClubePokerDB[]; buyin: number; taxas: number; resultado: number }>()
+    for (const sessao of sessoesListadas) {
+      const dia = mapa.get(sessao.data) || { data: sessao.data, clubes: [], buyin: 0, taxas: 0, resultado: 0 }
+      const totais = totaisSessaoDB(sessao)
+      dia.clubes.push(sessao)
+      dia.buyin += totais.buyin
+      dia.taxas += totais.taxas
+      dia.resultado += totais.resultado
+      mapa.set(sessao.data, dia)
+    }
+    return Array.from(mapa.values())
+      .map((dia) => ({ ...dia, clubes: dia.clubes.sort((a, b) => a.iniciada_em.localeCompare(b.iniciada_em)) }))
+      .sort((a, b) => b.data.localeCompare(a.data))
+  }, [sessoesListadas])
+  const sessoesNoLucro = diasListados.filter((dia) => dia.resultado > 0).length
   const irParaMes = (deslocamento: number) => {
     const base = mesFiltro === 'Todos' ? null : normalizarMesBase(mesFiltro)
     setMesFiltro(base ? deslocarMes(base, deslocamento) : mesBaseHojeKey())
@@ -1078,74 +926,6 @@ export function PokerScreen() {
     const cor = config?.cor || (local.toLowerCase() === 'h2' ? '#77158D' : local.toLowerCase() === 'montecarlo' ? '#5B120E' : '#475569')
     const logo: ImageSourcePropType | undefined = config?.fotoUrl ? { uri: config.fotoUrl } : LOGOS_CLUBES[local.toLowerCase()]
     return { nome: config?.nome || local, cor, logo, aliases: config?.aliases }
-  }
-
-  const editarRascunho = (chave: string, texto: string) => setRascunhos((atuais) => ({ ...atuais, [chave]: texto }))
-  const descartarRascunho = (chave: string) => setRascunhos((atuais) => {
-    const proximos = { ...atuais }
-    delete proximos[chave]
-    return proximos
-  })
-
-  const salvarCampoLancamento = async (item: LancamentoPoker, campo: 'valor' | 'taxa') => {
-    const chave = `lanc|${item.id}|${campo}`
-    const texto = rascunhos[chave]
-    if (texto === undefined) return
-    const novoValor = Math.round(parseValorBR(texto) * 100) / 100
-    if (novoValor === Math.round((Number(item[campo]) || 0) * 100) / 100) { descartarRascunho(chave); return }
-    if (diasBloqueados[item.data_cartao]) {
-      descartarRascunho(chave)
-      notify('Dia travado', 'Reabra o dia para editar este lançamento.')
-      return
-    }
-    if (campo === 'valor' && novoValor <= 0) {
-      descartarRascunho(chave)
-      notify('Atenção', 'Informe um valor válido. Para remover o buy-in, use o menu ⋯.')
-      return
-    }
-    try {
-      const salvo = await salvarLancamentoPoker({ ...item, [campo]: novoValor })
-      setLancamentos((atuais) => atuais.map((it) => it.id === salvo.id ? salvo : it))
-    } catch (erro: any) {
-      notify('Alteração não salva', erro?.message || 'Não foi possível sincronizar com o banco. Tente novamente.')
-    } finally {
-      descartarRascunho(chave)
-    }
-  }
-
-  const salvarCashoutLocal = async (dataCartao: string, mesBase: string, local: string) => {
-    const chave = `cash|${mesBase}|${dataCartao}|${local}`
-    const texto = rascunhos[chave]
-    if (texto === undefined) return
-    if (diasBloqueados[dataCartao]) {
-      descartarRascunho(chave)
-      notify('Dia travado', 'Reabra o dia para editar o cash out.')
-      return
-    }
-    const salvos = obterCashoutPokerSessao(cashouts, dataCartao, mesBase) || {}
-    const ehDoLocal = (nome: string) => nome !== 'Total' && nome !== '__formas' && nomeLocalCanonico(nome, configuracoesLocais) === local
-    const valorAtual = Object.keys(salvos).filter(ehDoLocal).reduce((total, nome) => total + (Number(salvos[nome]) || 0), 0)
-    const novoValor = Math.round(parseValorBR(texto) * 100) / 100
-    if (novoValor === Math.round(valorAtual * 100) / 100) { descartarRascunho(chave); return }
-
-    // Mesma regra do modal de cashout: com valor por clube, o "Total" avulso deixa de valer.
-    const mapaSalvar: CashoutPorLocal = {}
-    Object.entries(salvos).forEach(([nome, valor]) => {
-      if (nome === 'Total' || ehDoLocal(nome)) return
-      mapaSalvar[nome] = valor
-    })
-    mapaSalvar[local] = novoValor
-    const temValorPorLocal = Object.entries(mapaSalvar).some(([nome, valor]) => nome !== '__formas' && (Number(valor) || 0) > 0)
-    if (!temValorPorLocal && salvos.Total !== undefined) mapaSalvar.Total = salvos.Total
-
-    try {
-      await salvarCashoutsDaSessao(dataCartao, mapaSalvar, mesBase)
-      setCashouts((prev) => ({ ...prev, [chaveCashoutPoker(dataCartao, mesBase)]: mapaSalvar }))
-    } catch (erro: any) {
-      notify('Não foi possível salvar o cashout', erro?.message || 'Confira sua conexão e tente novamente.')
-    } finally {
-      descartarRascunho(chave)
-    }
   }
 
   const executarAcaoMenu = (acao: AcaoMenuPoker) => {
@@ -1170,27 +950,24 @@ export function PokerScreen() {
           </View>
         </View>
         <View style={styles.viewModeSwitch}>
-          <TouchableOpacity accessibilityRole="button" accessibilityState={{ selected: visualizacaoSessoes === 'resumido' }} onPress={() => setVisualizacaoSessoes('resumido')} style={[styles.viewModeButton, styles.viewModeTabButton, visualizacaoSessoes === 'resumido' && styles.viewModeButtonActive]}>
-            <Ionicons name="list-outline" size={15} color={visualizacaoSessoes === 'resumido' ? '#fff' : colors.primary} />
-            <Text style={[styles.viewModeButtonText, visualizacaoSessoes === 'resumido' && styles.viewModeButtonTextActive]}>Sessões</Text>
-          </TouchableOpacity>
-          <TouchableOpacity accessibilityRole="button" accessibilityState={{ selected: visualizacaoSessoes === 'graficos' }} onPress={() => setVisualizacaoSessoes('graficos')} style={[styles.viewModeButton, styles.viewModeTabButton, visualizacaoSessoes === 'graficos' && styles.viewModeButtonActive]}>
-            <Ionicons name="stats-chart-outline" size={15} color={visualizacaoSessoes === 'graficos' ? '#fff' : colors.primary} />
-            <Text style={[styles.viewModeButtonText, visualizacaoSessoes === 'graficos' && styles.viewModeButtonTextActive]}>Gráfico</Text>
-          </TouchableOpacity>
-          <TouchableOpacity accessibilityRole="button" accessibilityState={{ selected: visualizacaoSessoes === 'calc' }} onPress={() => setVisualizacaoSessoes('calc')} style={[styles.viewModeButton, styles.viewModeTabButton, visualizacaoSessoes === 'calc' && styles.viewModeButtonActive]}>
-            <Ionicons name="calculator-outline" size={15} color={visualizacaoSessoes === 'calc' ? '#fff' : colors.primary} />
-            <Text style={[styles.viewModeButtonText, visualizacaoSessoes === 'calc' && styles.viewModeButtonTextActive]}>Odds</Text>
-          </TouchableOpacity>
-          <TouchableOpacity accessibilityRole="button" accessibilityState={{ selected: visualizacaoSessoes === 'quiz' }} onPress={() => setVisualizacaoSessoes('quiz')} style={[styles.viewModeButton, styles.viewModeTabButton, visualizacaoSessoes === 'quiz' && styles.viewModeButtonActive]}>
-            <Ionicons name="school-outline" size={15} color={visualizacaoSessoes === 'quiz' ? '#fff' : colors.primary} />
-            <Text style={[styles.viewModeButtonText, visualizacaoSessoes === 'quiz' && styles.viewModeButtonTextActive]}>Learn</Text>
-          </TouchableOpacity>
-          <TouchableOpacity accessibilityRole="button" accessibilityState={{ selected: visualizacaoSessoes === 'agenda' }} onPress={() => setVisualizacaoSessoes('agenda')} style={[styles.viewModeButton, styles.viewModeTabButton, visualizacaoSessoes === 'agenda' && styles.viewModeButtonActive]}>
-            <Ionicons name="calendar-outline" size={15} color={visualizacaoSessoes === 'agenda' ? '#fff' : colors.primary} />
-            <Text style={[styles.viewModeButtonText, visualizacaoSessoes === 'agenda' && styles.viewModeButtonTextActive]}>Agenda</Text>
-          </TouchableOpacity>
+          {MENUS_POKER.map((menu) => {
+            const ativo = grupoAtivo === menu.grupo
+            return <TouchableOpacity key={menu.grupo} accessibilityRole="button" accessibilityState={{ selected: ativo }} onPress={() => abrirVisualizacao(ultimaAbaPorGrupo.current[menu.grupo])} style={[styles.viewModeButton, styles.viewModeMenuButton, ativo && styles.viewModeButtonActive]}>
+              <Ionicons name={menu.icone} size={15} color={ativo ? '#fff' : colors.primary} />
+              <Text style={[styles.viewModeButtonText, styles.viewModeMenuButtonText, ativo && styles.viewModeButtonTextActive]}>{menu.label}</Text>
+            </TouchableOpacity>
+          })}
         </View>
+        {/* Sub-abas do menu ativo (só aparecem quando o menu tem mais de uma tela). */}
+        {menuAtivo.abas.length > 1 && <View style={styles.viewModeSubSwitch}>
+          {menuAtivo.abas.map((aba) => {
+            const ativa = visualizacaoSessoes === aba.valor
+            return <TouchableOpacity key={aba.valor} accessibilityRole="button" accessibilityState={{ selected: ativa }} onPress={() => abrirVisualizacao(aba.valor)} style={[styles.viewModeSubButton, ativa && styles.viewModeSubButtonActive]}>
+              <Ionicons name={aba.icone} size={13} color={ativa ? colors.primary : colors.textSecondary} />
+              <Text style={[styles.viewModeSubButtonText, ativa && styles.viewModeSubButtonTextActive]}>{aba.label}</Text>
+            </TouchableOpacity>
+          })}
+        </View>}
         </>}
 
         {visualizacaoSessoes === 'graficos' && <View style={[styles.graphScreen, desktop && styles.desktopGrid]}>
@@ -1303,6 +1080,123 @@ export function PokerScreen() {
         {/* expande para mostrar os clubes, buy-ins, cashout e fotos.  */}
         {/* ======================================================== */}
         {visualizacaoSessoes === 'resumido' && <>
+        {sessaoAtiva && <View style={ss.ativaAlerta} accessibilityRole="alert">
+          {(() => {
+            const visualAtivo = dadosVisuaisLocal(clubeSessaoAtiva(sessaoAtiva))
+            const diaSemanaAtivo = diaDaSemanaPoker(sessaoAtiva.data_cartao, sessaoAtiva.mes_base)
+            const investidoClube = sessaoAtiva.jogos.reduce((total, jogo) => total + totaisJogoSessao(jogo, lancamentosDoJogo(jogo)).investido, 0)
+            const qtdJogos = sessaoAtiva.jogos.filter((jogo) => lancamentosDoJogo(jogo).length > 0).length
+            return <>
+              <View style={ss.ativaCabecalho}>
+                <View style={ss.ativaSelo}>
+                  <View style={[ss.led, ss.ledAceso]} />
+                  <Text style={ss.ativaSeloTexto}>Sessão ativa</Text>
+                </View>
+                <Text style={ss.ativaData}>{`${formatarDataPoker(sessaoAtiva.data_cartao, sessaoAtiva.mes_base)}${diaSemanaAtivo ? ` · ${diaSemanaAtivo}` : ''}`}</Text>
+              </View>
+              <View style={ss.ativaClube}>
+                <LogoClube nome={visualAtivo.nome} cor={visualAtivo.cor} logo={visualAtivo.logo} tamanho={40} />
+                <View style={{ flex: 1, minWidth: 0 }}>
+                  <Text numberOfLines={1} style={ss.ativaClubeNome}>{visualAtivo.nome}</Text>
+                  <Text numberOfLines={1} style={ss.ativaClubeSub}>{qtdJogos === 0 ? 'Nenhum jogo ainda' : `${qtdJogos} ${qtdJogos === 1 ? 'jogo' : 'jogos'} · investido R$ ${formatValorKpi(investidoClube)}`}</Text>
+                </View>
+              </View>
+            </>
+          })()}
+          {(() => {
+            const jogosVisiveis = sessaoAtiva.jogos.filter((jogo) => lancamentosDoJogo(jogo).length > 0)
+            if (jogosVisiveis.length === 0) return null
+            return <View style={ss.ativaJogos}>
+              {jogosVisiveis.map((jogo) => {
+                const itensJogo = lancamentosDoJogo(jogo)
+                const { investido, totalParciais, parciais, resultado } = totaisJogoSessao(jogo, itensJogo)
+                const entradasExtras = itensJogo.length - 1
+                const finalizado = Boolean(jogo.finalizado_em)
+                const resumo = finalizado
+                  ? `Investido R$ ${formatValorKpi(investido)}${jogo.tipo === 'torneio' ? (jogo.itm ? ' · ITM' : ' · sem ITM') : ''}`
+                  : `Investido R$ ${formatValorKpi(investido)}${entradasExtras > 0 ? ` · ${entradasExtras} ${jogo.tipo === 'torneio' ? (entradasExtras === 1 ? 'rebuy' : 'rebuys') : (entradasExtras === 1 ? 'reposição' : 'reposições')}` : ''}${parciais.length > 0 ? ` · parcial R$ ${formatValorKpi(totalParciais)}` : ''}`
+                return <View key={jogo.id} style={[ss.ativaJogoCard, finalizado && ss.ativaJogoCardFinalizado]}>
+                  <TouchableOpacity accessibilityRole="button" accessibilityLabel={`Detalhes de ${rotuloJogoSessao(jogo)}`} style={ss.ativaJogoTopo} onPress={() => setModalJogo({ jogoId: jogo.id, modo: 'detalhes' })}>
+                    <View style={[ss.led, finalizado ? ss.ledApagado : ss.ledAceso]} accessibilityLabel={finalizado ? 'Jogo finalizado' : 'Jogo ativo'} />
+                    <Ionicons name={jogo.tipo === 'torneio' ? 'trophy-outline' : 'cash-outline'} size={16} color={finalizado ? colors.muted : colors.primary} />
+                    <View style={{ flex: 1, minWidth: 0 }}>
+                      <Text numberOfLines={1} style={ss.ativaJogoTexto}>{jogo.tipo === 'cash' ? `Cash ${rotuloVarianteCash(jogo.variante)}`.trim() : `${jogo.torneio_hora ? `${jogo.torneio_hora} ` : ''}${jogo.torneio_nome || 'Torneio'}`}</Text>
+                      <Text numberOfLines={1} style={ss.ativaJogoSub}>{resumo}</Text>
+                    </View>
+                    {finalizado && <Text style={[ss.ativaJogoResultado, { color: corResultadoPoker(resultado) }]}>{formatarResultadoPoker(resultado, formatoNegativoPoker, true)}</Text>}
+                    <Ionicons name="chevron-forward" size={16} color={colors.muted} />
+                  </TouchableOpacity>
+                  {!finalizado && <View style={ss.ativaJogoBotoes}>
+                    <TouchableOpacity accessibilityRole="button" style={ss.ativaJogoAcao} onPress={() => abrirWizardSessao(sessaoAtiva, jogo)}>
+                      <Text numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.75} style={ss.ativaJogoAcaoTexto}>{jogo.tipo === 'torneio' ? '+ Rebuy' : '+ Fichas'}</Text>
+                    </TouchableOpacity>
+                    {jogo.tipo === 'cash' && <TouchableOpacity accessibilityRole="button" style={ss.ativaJogoAcao} onPress={() => setModalJogo({ jogoId: jogo.id, modo: 'parcial' })}>
+                      <Text numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.75} style={ss.ativaJogoAcaoTexto}>+ Cashout parcial</Text>
+                    </TouchableOpacity>}
+                    <TouchableOpacity accessibilityRole="button" style={[ss.ativaJogoAcao, ss.ativaJogoFinalizar]} onPress={() => setModalJogo({ jogoId: jogo.id, modo: 'finalizar' })}>
+                      <Ionicons name="flag-outline" size={14} color="#fff" />
+                      <Text numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.75} style={[ss.ativaJogoAcaoTexto, { color: '#fff' }]}>Finalizar</Text>
+                    </TouchableOpacity>
+                  </View>}
+                </View>
+              })}
+            </View>
+          })()}
+          <TouchableOpacity accessibilityRole="button" style={ss.ativaAddJogo} onPress={() => abrirWizardSessao(sessaoAtiva)}>
+            <Ionicons name="add-circle" size={20} color="#fff" />
+            <Text style={ss.ativaAddJogoTexto}>Adicionar jogo</Text>
+          </TouchableOpacity>
+          {clubesEncerradosDaSessao.length > 0 && (() => {
+            const totalEncerrados = clubesEncerradosDaSessao.reduce((total, sessaoClube) => total + totaisSessaoDB(sessaoClube).resultado, 0)
+            return <View style={ss.encerradosCaixa}>
+              <View style={ss.encerradosTopo}>
+                <Text style={ss.clubesEncerradosTitulo}>Clubes encerrados</Text>
+                <Text style={[ss.encerradosTotal, { color: corResultadoPoker(totalEncerrados) }]}>{formatarResultadoPoker(totalEncerrados, formatoNegativoPoker, true)}</Text>
+              </View>
+              {clubesEncerradosDaSessao.map((sessaoClube, indice) => {
+                const visual = dadosVisuaisLocal(sessaoClube.local)
+                const resultadoClube = totaisSessaoDB(sessaoClube).resultado
+                const aberto = Boolean(sessoesExpandidas[`ativa|${sessaoClube.id}`])
+                return <View key={sessaoClube.id} style={indice > 0 && ss.clubeEncerradoDivisor}>
+                  <TouchableOpacity accessibilityRole="button" accessibilityState={{ expanded: aberto }} accessibilityLabel={`${aberto ? 'Recolher' : 'Ver'} resumo de ${visual.nome}`} style={ss.clubeEncerradoLinha} onPress={() => setSessoesExpandidas((atuais) => ({ ...atuais, [`ativa|${sessaoClube.id}`]: !aberto }))}>
+                    <LogoClube nome={visual.nome} cor={visual.cor} logo={visual.logo} tamanho={22} />
+                    <Text numberOfLines={1} style={ss.clubeEncerradoNome}>{visual.nome}<Text style={ss.clubeEncerradoJogos}>{`  ${sessaoClube.jogos.length} ${sessaoClube.jogos.length === 1 ? 'jogo' : 'jogos'}`}</Text></Text>
+                    <Text style={[ss.clubeEncerradoResultado, { color: corResultadoPoker(resultadoClube) }]}>{formatarResultadoPoker(resultadoClube, formatoNegativoPoker, true)}</Text>
+                    <Ionicons name={aberto ? 'chevron-up' : 'chevron-down'} size={16} color={colors.muted} />
+                  </TouchableOpacity>
+                  {aberto && <View style={{ paddingBottom: 6 }}>
+                    {sessaoClube.jogos.map((jogoDB) => {
+                      const jogo = jogoParaVisao(jogoDB, sessaoClube)
+                      const { investido, cashouts: cashoutJogo, resultado } = totaisJogoSessao(jogo, lancamentosDoJogoDB(jogoDB, sessaoClube))
+                      return <TouchableOpacity key={jogo.id} accessibilityRole="button" accessibilityLabel={`Movimentações de ${rotuloJogoSessao(jogo)}`} style={ss.jogoLinha} onPress={() => setModalJogo({ jogoId: jogo.id, modo: 'detalhes' })}>
+                        <Ionicons name={jogo.tipo === 'torneio' ? 'trophy-outline' : 'cash-outline'} size={15} color={colors.primary} />
+                        <View style={{ flex: 1, minWidth: 0 }}>
+                          <Text numberOfLines={1} style={ss.ativaJogoTexto}>{jogo.tipo === 'cash' ? `Cash ${rotuloVarianteCash(jogo.variante)}`.trim() : `${jogo.torneio_hora ? `${jogo.torneio_hora} ` : ''}${jogo.torneio_nome || 'Torneio'}`}</Text>
+                          <Text numberOfLines={1} style={ss.ativaJogoSub}>{`Investido R$ ${formatValorKpi(investido)} · ${jogo.tipo === 'torneio' ? (jogo.itm ? `ITM R$ ${formatValorKpi(cashoutJogo)}` : 'sem ITM') : `cashout R$ ${formatValorKpi(cashoutJogo)}`}`}</Text>
+                        </View>
+                        <Text style={[ss.ativaJogoResultado, { color: corResultadoPoker(resultado) }]}>{formatarResultadoPoker(resultado, formatoNegativoPoker, true)}</Text>
+                        <Ionicons name="chevron-forward" size={15} color={colors.muted} />
+                      </TouchableOpacity>
+                    })}
+                    {sessaoClube.jogos.length === 0 && <Text style={ss.clubeVazio}>Nenhum jogo neste clube.</Text>}
+                  </View>}
+                </View>
+              })}
+            </View>
+          })()}
+          <View style={ss.ativaRodape}>
+            <TouchableOpacity accessibilityRole="button" style={ss.ativaRodapeBotao} onPress={abrirTrocaClube}>
+              <Ionicons name="swap-horizontal-outline" size={16} color={colors.primary} />
+              <Text numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.8} style={ss.ativaRodapeTexto}>Encerrar clube</Text>
+            </TouchableOpacity>
+            <TouchableOpacity accessibilityRole="button" style={ss.ativaRodapeBotao} onPress={() => setEncerrarSessaoConfirmar(true)}>
+              <Ionicons name="flag-outline" size={16} color="#B45309" />
+              <Text numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.8} style={[ss.ativaRodapeTexto, { color: '#B45309' }]}>Encerrar sessão</Text>
+            </TouchableOpacity>
+          </View>
+        </View>}
+
+        {!sessaoAtiva && <>
         <View style={ss.mesNav}>
           <TouchableOpacity accessibilityRole="button" accessibilityLabel="Mês anterior" style={ss.mesSeta} onPress={() => irParaMes(-1)}>
             <Ionicons name="chevron-back" size={18} color={colors.text} />
@@ -1323,44 +1217,34 @@ export function PokerScreen() {
         <View style={ss.hero}>
           <Text style={ss.heroRotulo}>{mesFiltro === 'Todos' ? 'Líquido total' : `Líquido de ${rotuloMesBase(mesFiltro).split(' ')[0].toLocaleLowerCase('pt-BR')}`}</Text>
           <Text numberOfLines={1} adjustsFontSizeToFit style={[ss.heroValor, { color: corResultadoPoker(totalNetGeral) }]}>{formatarResultadoPoker(totalNetGeral, formatoNegativoPoker)}</Text>
-          <Text style={ss.heroSub}>{sessoesAgrupadas.length === 0 ? 'Sem sessões' : `${sessoesAgrupadas.length} ${sessoesAgrupadas.length === 1 ? 'sessão' : 'sessões'} · ${sessoesNoLucro} no lucro`}</Text>
+          <Text style={ss.heroSub}>{diasListados.length === 0 ? 'Sem sessões' : `${diasListados.length} ${diasListados.length === 1 ? 'sessão' : 'sessões'} · ${sessoesNoLucro} no lucro`}</Text>
           <View style={ss.heroLinha}>
             <View style={ss.heroItem}><Text style={ss.heroItemRotulo}>Buy-ins</Text><Text numberOfLines={1} adjustsFontSizeToFit style={ss.heroItemValor}>R$ {formatValorKpi(totalSacadoGeral)}</Text></View>
             <View style={ss.heroItem}><Text style={ss.heroItemRotulo}>Cashout</Text><Text numberOfLines={1} adjustsFontSizeToFit style={ss.heroItemValor}>R$ {formatValorKpi(totalCashoutGeral)}</Text></View>
             <View style={ss.heroItem}><Text style={ss.heroItemRotulo}>Taxas</Text><Text numberOfLines={1} adjustsFontSizeToFit style={ss.heroItemValor}>R$ {formatValorKpi(totalTaxaGeral)}</Text></View>
           </View>
         </View>
+        </>}
 
-        {/* No computador, os dias recolhidos ficam em duas colunas e o dia expandido ocupa a largura toda. */}
-        <View style={desktop ? styles.desktopGrid : ss.listaDias}>
-        {sessoesAgrupadas.map((sessao) => {
-          const { data: dataSessao, mesBase: mesBaseSessao, itens } = sessao
-          const buyInSessao = itens.reduce((s, it) => s + (Number(it.valor) || 0), 0)
-          const taxaSessao = itens.reduce((s, it) => s + (Number(it.taxa) || 0), 0)
-          const cashoutsDoDia = obterCashoutPokerSessao(cashouts, dataSessao, mesBaseSessao) || {}
-          const cashoutTotalSessao = obterTotalCashoutSessao(cashoutsDoDia)
-          const netSessao = cashoutTotalSessao - buyInSessao - taxaSessao
-          const chavesCashoutLocais = Object.keys(cashoutsDoDia).filter((nome) => nome !== 'Total' && nome !== '__formas')
-          const cashoutSemDivisao = chavesCashoutLocais.length === 0 ? Number(cashoutsDoDia.Total) || 0 : 0
-          const diaTravado = Boolean(diasBloqueados[dataSessao])
-          const chaveDia = `${mesBaseSessao}|${dataSessao}`
-          const diaExpandido = diasExpandidos[chaveDia] ?? !diaTravado
-          const alternarExpansaoDia = () => setDiasExpandidos((atuais) => ({ ...atuais, [chaveDia]: !diaExpandido }))
-          const locaisPresentes = new Set(sessao.locais.map((local) => nomeLocalCanonico(local, configuracoesLocais)))
-          const locaisDisponiveis = locaisCadastrados.filter((local) => !locaisPresentes.has(nomeLocalCanonico(local, configuracoesLocais)))
-          const locaisSessaoVisiveis = ordenarLocaisPorCadastro(sessao.locais.map((local) => nomeLocalCanonico(local, configuracoesLocais)), configuracoesLocais)
-          const dataFormatada = formatarDataPoker(dataSessao, mesBaseSessao)
+        {/* Sessões encerradas do mês: um card por dia (a sessão), com os clubes dentro, e em cada clube os jogos. */}
+        {/* No computador, as sessões recolhidas ficam em duas colunas e a expandida ocupa a largura toda. */}
+        {!sessaoAtiva && <View style={desktop ? styles.desktopGrid : ss.listaDias}>
+        {diasListados.map((dia) => {
+          const mesBaseDia = dia.data.slice(0, 7)
+          const expandida = Boolean(sessoesExpandidas[dia.data])
+          const dataFormatada = formatarDataPoker(dia.data, mesBaseDia)
           const [diaNumero = dataFormatada, mesAbreviado = ''] = dataFormatada.split('/')
-          const diaSemana = diaDaSemanaPoker(dataSessao, mesBaseSessao)
-          const resultadoTexto = formatarResultadoPoker(netSessao, formatoNegativoPoker, true)
-
+          const diaSemana = diaDaSemanaPoker(dia.data, mesBaseDia)
+          const resultadoTexto = formatarResultadoPoker(dia.resultado, formatoNegativoPoker, true)
+          const nomesClubes = dia.clubes.map((sessao) => dadosVisuaisLocal(sessao.local).nome)
+          const quantidadeJogos = dia.clubes.reduce((total, sessao) => total + sessao.jogos.length, 0)
           return (
-            <View key={chaveDia} style={[ss.diaCard, desktop && (diaExpandido ? { width: '100%' } : styles.desktopGridItem)]}>
+            <View key={dia.data} style={[ss.diaCard, desktop && (expandida ? { width: '100%' } : styles.desktopGridItem)]}>
               <TouchableOpacity
                 accessibilityRole="button"
-                accessibilityState={{ expanded: diaExpandido }}
-                accessibilityLabel={`${dataFormatada}, resultado ${resultadoTexto}. ${diaExpandido ? 'Recolher' : 'Expandir'} detalhes`}
-                onPress={alternarExpansaoDia}
+                accessibilityState={{ expanded: expandida }}
+                accessibilityLabel={`${dataFormatada}, ${nomesClubes.join(' e ')}, resultado ${resultadoTexto}. ${expandida ? 'Recolher' : 'Ver'} clubes e jogos`}
+                onPress={() => setSessoesExpandidas((atuais) => ({ ...atuais, [dia.data]: !expandida }))}
                 style={ss.diaLinha}
               >
                 <View style={ss.diaData}>
@@ -1369,125 +1253,74 @@ export function PokerScreen() {
                 </View>
                 <View style={ss.diaMeio}>
                   <View style={ss.diaLogos}>
-                    {locaisSessaoVisiveis.map((local) => {
-                      const visual = dadosVisuaisLocal(local)
-                      return <LogoClube key={local} nome={visual.nome} cor={visual.cor} logo={visual.logo} tamanho={24} />
-                    })}
-                    {diaTravado && <Ionicons name="lock-closed" size={13} color={colors.muted} accessibilityLabel="Dia travado" />}
+                    <View style={ss.logosEmpilhados}>
+                      {dia.clubes.map((sessao, indice) => {
+                        const visual = dadosVisuaisLocal(sessao.local)
+                        return <View key={sessao.id} style={[ss.logoEmpilhado, indice > 0 && { marginLeft: -8 }]}><LogoClube nome={visual.nome} cor={visual.cor} logo={visual.logo} tamanho={24} /></View>
+                      })}
+                    </View>
+                    <Text numberOfLines={1} style={ss.sessaoClubeNome}>{nomesClubes.join(' + ')}</Text>
                   </View>
-                  <Text numberOfLines={1} style={ss.diaSub}>{`${locaisSessaoVisiveis.map((local) => dadosVisuaisLocal(local).nome).join(' · ') || 'Sem clube'} · buy-in R$ ${formatValorKpi(buyInSessao)}`}</Text>
+                  <Text numberOfLines={1} style={ss.diaSub}>{`${dia.clubes.length > 1 ? `${dia.clubes.length} clubes · ` : ''}${quantidadeJogos} ${quantidadeJogos === 1 ? 'jogo' : 'jogos'} · buy-in R$ ${formatValorKpi(dia.buyin)}${dia.taxas > 0 ? ` · taxa R$ ${formatValorKpi(dia.taxas)}` : ''}`}</Text>
                 </View>
-                <Text numberOfLines={1} style={[ss.diaResultado, { color: corResultadoPoker(netSessao) }]}>{resultadoTexto}</Text>
-                <Ionicons name={diaExpandido ? 'chevron-up' : 'chevron-down'} size={18} color={colors.muted} />
+                <Text numberOfLines={1} style={[ss.diaResultado, { color: corResultadoPoker(dia.resultado) }]}>{resultadoTexto}</Text>
+                <Ionicons name={expandida ? 'chevron-up' : 'chevron-down'} size={18} color={colors.muted} />
               </TouchableOpacity>
 
-              {diaExpandido && <View style={ss.diaCorpo}>
-                <View style={detalheDesktop ? ss.clubesGradeDesktop : ss.clubesLista}>
-                {locaisSessaoVisiveis.map((local) => {
-                  const itensLocal = itens.filter((item) => nomeLocalCanonico(item.local, configuracoesLocais) === local)
-                  const buyInLocal = itensLocal.reduce((total, item) => total + (Number(item.valor) || 0), 0)
-                  const taxaLocal = itensLocal.reduce((total, item) => total + (Number(item.taxa) || 0), 0)
-                  const cashoutLocal = chavesCashoutLocais.filter((nome) => nomeLocalCanonico(nome, configuracoesLocais) === local).reduce((total, nome) => total + (Number(cashoutsDoDia[nome]) || 0), 0)
-                  const netLocal = cashoutLocal - buyInLocal - taxaLocal
-                  const fotosLocal = fotosPoker.filter((foto) => foto.data_cartao === dataSessao && nomeLocalCanonico(foto.local, configuracoesLocais) === local)
-                  const quantidadeFotosLocal = metadadosContagemFotos.filter((foto) => foto.data_cartao === dataSessao && nomeLocalCanonico(foto.local, configuracoesLocais) === local).length
-                  const chaveFotosLocal = `${mesBaseSessao}|${dataSessao}|${local}`
-                  const visual = dadosVisuaisLocal(local)
-                  const chaveCashout = `cash|${mesBaseSessao}|${dataSessao}|${local}`
-                  const abrirMenuClube = () => setMenuAcoes({
-                    titulo: visual.nome,
-                    acoes: diaTravado
-                      ? [{ rotulo: 'Dia travado: destrave pelo menu do dia', icone: 'lock-closed-outline', onPress: () => undefined }]
-                      : [
-                        { rotulo: 'Novo buy-in', icone: 'add-circle-outline', onPress: () => abrirModalNovo(dataSessao, local) },
-                        { rotulo: 'Anexar fotos', icone: 'images-outline', onPress: () => void anexarFotosLocal(mesBaseSessao, dataSessao, local) },
-                        { rotulo: 'Remover clube deste dia', icone: 'trash-outline', perigo: true, onPress: () => setLocalSessaoExcluirConfirmar({ dataCartao: dataSessao, mesBase: mesBaseSessao, local, itens: itensLocal }) }
-                      ]
-                  })
-                  return <View key={local} style={[ss.clubeCard, { borderTopColor: visual.cor }, detalheDesktop && ss.clubeCardDesktop]}>
+              {expandida && <View style={ss.diaCorpo}>
+                {dia.clubes.map((sessao) => {
+                  const totais = totaisSessaoDB(sessao)
+                  const visual = dadosVisuaisLocal(sessao.local)
+                  const localCanonico = nomeLocalCanonico(sessao.local, configuracoesLocais)
+                  const chaveFotosLocal = `${mesBaseDia}|${sessao.data}|${localCanonico}`
+                  const fotosLocal = fotosPoker.filter((foto) => foto.data_cartao === sessao.data && nomeLocalCanonico(foto.local, configuracoesLocais) === localCanonico)
+                  const quantidadeFotosLocal = metadadosContagemFotos.filter((foto) => foto.data_cartao === sessao.data && nomeLocalCanonico(foto.local, configuracoesLocais) === localCanonico).length
+                  return <View key={sessao.id} style={[ss.clubeCard, { borderTopColor: visual.cor }]}>
                     <View style={ss.clubeTopo}>
-                      <LogoClube nome={visual.nome} cor={visual.cor} logo={visual.logo} tamanho={34} />
+                      <LogoClube nome={visual.nome} cor={visual.cor} logo={visual.logo} tamanho={30} />
                       <View style={{ flex: 1, minWidth: 0 }}>
                         <Text numberOfLines={1} style={ss.clubeNome}>{visual.nome}</Text>
-                        <Text numberOfLines={1} style={ss.clubeSub}>{`Buy-in R$ ${formatValorKpi(buyInLocal)}${taxaLocal > 0 ? ` · taxa R$ ${formatValorKpi(taxaLocal)}` : ''}`}</Text>
+                        <Text numberOfLines={1} style={ss.clubeSub}>{`${sessao.jogos.length} ${sessao.jogos.length === 1 ? 'jogo' : 'jogos'} · buy-in R$ ${formatValorKpi(totais.buyin)} · cashout R$ ${formatValorKpi(totais.cashout)}`}</Text>
                       </View>
-                      <Text numberOfLines={1} style={[ss.clubeResultado, { color: corResultadoPoker(netLocal) }]}>{formatarResultadoPoker(netLocal, formatoNegativoPoker, true)}</Text>
-                      <TouchableOpacity accessibilityRole="button" accessibilityLabel={`Mais opções de ${visual.nome}`} style={ss.botaoMais} onPress={abrirMenuClube}>
+                      <Text numberOfLines={1} style={[ss.clubeResultado, { color: corResultadoPoker(totais.resultado) }]}>{formatarResultadoPoker(totais.resultado, formatoNegativoPoker, true)}</Text>
+                      <TouchableOpacity
+                        accessibilityRole="button"
+                        accessibilityLabel={`Mais opções de ${visual.nome}`}
+                        style={ss.botaoMais}
+                        onPress={() => setMenuAcoes({
+                          titulo: `${dataFormatada} · ${visual.nome}`,
+                          acoes: [
+                            { rotulo: 'Anexar fotos', icone: 'images-outline', onPress: () => void anexarFotosLocal(mesBaseDia, sessao.data, localCanonico) },
+                            { rotulo: 'Excluir clube desta sessão', icone: 'trash-outline', perigo: true, onPress: () => setSessaoDBExcluir(sessao) }
+                          ]
+                        })}
+                      >
                         <Ionicons name="ellipsis-horizontal" size={18} color={colors.muted} />
                       </TouchableOpacity>
                     </View>
 
-                    {itensLocal.length > 0 && <View style={ss.tabelaCabecalho}>
-                      <Text style={[ss.th, { flex: 1 }]}>Cartão</Text>
-                      <Text style={[ss.th, { width: colBuyIn, textAlign: 'right' }]}>Buy-in</Text>
-                      <Text style={[ss.th, { width: colTaxa, textAlign: 'right' }]}>Taxa</Text>
-                      <View style={{ width: 32 }} />
-                    </View>}
-                    {itensLocal.map((item) => {
-                      const chaveValor = `lanc|${item.id}|valor`
-                      const chaveTaxa = `lanc|${item.id}|taxa`
-                      return <View key={item.id} style={ss.linhaBuyin}>
-                        <TouchableOpacity accessibilityRole="button" accessibilityLabel={`Cartão ${item.cartao_nome || 'não definido'}`} disabled={diaTravado} style={ss.chipCartao} onPress={() => abrirDropdown(item.id, 'cartao')}>
-                          <Text numberOfLines={1} style={ss.chipCartaoTexto}>{item.cartao_nome || 'Cartão'}</Text>
-                          {!diaTravado && <Ionicons name="chevron-down" size={12} color={colors.muted} />}
+                    <View style={ss.clubeJogos}>
+                      {sessao.jogos.map((jogoDB) => {
+                        const jogo = jogoParaVisao(jogoDB, sessao)
+                        const itensJogo = lancamentosDoJogoDB(jogoDB, sessao)
+                        const { investido, cashouts: cashoutJogo, resultado } = totaisJogoSessao(jogo, itensJogo)
+                        const entradasExtras = itensJogo.length - 1
+                        const sub = [
+                          `Investido R$ ${formatValorKpi(investido)}`,
+                          entradasExtras > 0 ? `${entradasExtras} ${jogo.tipo === 'torneio' ? (entradasExtras === 1 ? 'rebuy' : 'rebuys') : (entradasExtras === 1 ? 'reposição' : 'reposições')}` : '',
+                          jogo.tipo === 'torneio' ? (jogo.itm ? 'ITM' : 'sem ITM') : `cashout R$ ${formatValorKpi(cashoutJogo)}`
+                        ].filter(Boolean).join(' · ')
+                        return <TouchableOpacity key={jogo.id} accessibilityRole="button" accessibilityLabel={`Movimentações de ${rotuloJogoSessao(jogo)}`} style={ss.jogoLinha} onPress={() => setModalJogo({ jogoId: jogo.id, modo: 'detalhes' })}>
+                          <Ionicons name={jogo.tipo === 'torneio' ? 'trophy-outline' : 'cash-outline'} size={16} color={colors.primary} />
+                          <View style={{ flex: 1, minWidth: 0 }}>
+                            <Text numberOfLines={1} style={ss.ativaJogoTexto}>{jogo.tipo === 'cash' ? `Cash ${rotuloVarianteCash(jogo.variante)}`.trim() : `${jogo.torneio_hora ? `${jogo.torneio_hora} ` : ''}${jogo.torneio_nome || 'Torneio'}`}</Text>
+                            <Text numberOfLines={1} style={ss.ativaJogoSub}>{sub}</Text>
+                          </View>
+                          <Text style={[ss.ativaJogoResultado, { color: corResultadoPoker(resultado) }]}>{formatarResultadoPoker(resultado, formatoNegativoPoker, true)}</Text>
+                          <Ionicons name="chevron-forward" size={16} color={colors.muted} />
                         </TouchableOpacity>
-                        <TextInput
-                          accessibilityLabel={`Buy-in ${item.cartao_nome || ''}`.trim()}
-                          style={[ss.campoInline, { width: colBuyIn }, diaTravado && ss.campoInlineTravado]}
-                          editable={!diaTravado}
-                          keyboardType="decimal-pad"
-                          selectTextOnFocus
-                          value={rascunhos[chaveValor] ?? formatarValorCampo(item.valor)}
-                          onChangeText={(texto) => editarRascunho(chaveValor, texto)}
-                          onBlur={() => void salvarCampoLancamento(item, 'valor')}
-                        />
-                        <TextInput
-                          accessibilityLabel={`Taxa ${item.cartao_nome || ''}`.trim()}
-                          style={[ss.campoInline, { width: colTaxa }, diaTravado && ss.campoInlineTravado]}
-                          editable={!diaTravado}
-                          keyboardType="decimal-pad"
-                          selectTextOnFocus
-                          placeholder="—"
-                          placeholderTextColor={colors.muted}
-                          value={rascunhos[chaveTaxa] ?? (Number(item.taxa) > 0 ? formatarValorCampo(item.taxa) : '')}
-                          onChangeText={(texto) => editarRascunho(chaveTaxa, texto)}
-                          onBlur={() => void salvarCampoLancamento(item, 'taxa')}
-                        />
-                        {diaTravado ? <View style={{ width: 32 }} /> : <TouchableOpacity
-                          accessibilityRole="button"
-                          accessibilityLabel="Opções do buy-in"
-                          style={ss.botaoMaisPequeno}
-                          onPress={() => setMenuAcoes({
-                            titulo: `Buy-in ${item.cartao_nome || ''} · R$ ${formatValorKpi(item.valor)}`,
-                            acoes: [
-                              { rotulo: 'Editar lançamento completo', icone: 'create-outline', onPress: () => abrirModalEditar(item) },
-                              { rotulo: 'Excluir buy-in', icone: 'trash-outline', perigo: true, onPress: () => setItemExcluirConfirmar(item) }
-                            ]
-                          })}
-                        >
-                          <Ionicons name="ellipsis-vertical" size={15} color={colors.muted} />
-                        </TouchableOpacity>}
-                      </View>
-                    })}
-                    {itensLocal.length === 0 && <Text style={ss.clubeVazio}>Nenhum buy-in neste clube.</Text>}
-                    {!diaTravado && <TouchableOpacity accessibilityRole="button" accessibilityLabel={`Novo buy-in em ${visual.nome}`} style={ss.addBuyin} onPress={() => abrirModalNovo(dataSessao, local)}>
-                      <Text style={ss.addBuyinTexto}>+ Buy-in</Text>
-                    </TouchableOpacity>}
-
-                    <View style={ss.linhaCashout}>
-                      <Text style={ss.cashoutRotulo}>Cashout</Text>
-                      <TextInput
-                        accessibilityLabel={`Cashout ${visual.nome}`}
-                        style={[ss.campoInline, ss.campoCashout, diaTravado && ss.campoInlineTravado]}
-                        editable={!diaTravado}
-                        keyboardType="decimal-pad"
-                        selectTextOnFocus
-                        placeholder="0,00"
-                        placeholderTextColor={colors.muted}
-                        value={rascunhos[chaveCashout] ?? (cashoutLocal > 0 ? formatarValorCampo(cashoutLocal) : '')}
-                        onChangeText={(texto) => editarRascunho(chaveCashout, texto)}
-                        onBlur={() => void salvarCashoutLocal(dataSessao, mesBaseSessao, local)}
-                      />
+                      })}
+                      {sessao.jogos.length === 0 && <Text style={ss.clubeVazio}>Nenhum jogo neste clube.</Text>}
                     </View>
 
                     <View style={ss.fotosArea}>
@@ -1495,7 +1328,7 @@ export function PokerScreen() {
                         accessibilityRole="button"
                         accessibilityState={{ expanded: Boolean(menusFotosAbertos[chaveFotosLocal]) }}
                         accessibilityLabel={`${menusFotosAbertos[chaveFotosLocal] ? 'Recolher' : 'Mostrar'} fotos de ${visual.nome}`}
-                        onPress={() => void alternarMenuFotos(mesBaseSessao, dataSessao, local, [local, ...(dadosVisuaisLocal(local).aliases || [])])}
+                        onPress={() => void alternarMenuFotos(mesBaseDia, sessao.data, localCanonico, [localCanonico, ...(visual.aliases || [])])}
                         style={ss.fotosToggle}
                       >
                         <Ionicons name="images-outline" size={16} color={quantidadeFotosLocal > 0 ? colors.primary : colors.muted} />
@@ -1509,54 +1342,29 @@ export function PokerScreen() {
                           <TouchableOpacity accessibilityRole="imagebutton" accessibilityLabel={`Visualizar ${foto.nome_arquivo}`} onPress={() => void abrirFotoPoker(foto)}>
                             <Image source={{ uri: foto.thumbnailUrl }} style={ss.fotoImagem} />
                           </TouchableOpacity>
-                          {!diaTravado && <TouchableOpacity accessibilityRole="button" accessibilityLabel={`Excluir foto ${foto.nome_arquivo}`} onPress={() => setFotoExcluirConfirmar(foto)} style={ss.fotoExcluir}>
+                          <TouchableOpacity accessibilityRole="button" accessibilityLabel={`Excluir foto ${foto.nome_arquivo}`} onPress={() => setFotoExcluirConfirmar(foto)} style={ss.fotoExcluir}>
                             <Ionicons name="close" size={14} color="#fff" />
-                          </TouchableOpacity>}
+                          </TouchableOpacity>
                         </View>)}
-                        {!diaTravado && <TouchableOpacity accessibilityRole="button" accessibilityLabel={`Anexar fotos em ${visual.nome}`} disabled={enviandoFotosLocal === chaveFotosLocal} style={ss.fotoAdicionar} onPress={() => void anexarFotosLocal(mesBaseSessao, dataSessao, local)}>
+                        <TouchableOpacity accessibilityRole="button" accessibilityLabel={`Anexar fotos em ${visual.nome}`} disabled={enviandoFotosLocal === chaveFotosLocal} style={ss.fotoAdicionar} onPress={() => void anexarFotosLocal(mesBaseDia, sessao.data, localCanonico)}>
                           {enviandoFotosLocal === chaveFotosLocal ? <ActivityIndicator size="small" color={colors.primary} /> : <Ionicons name="camera-outline" size={20} color={colors.muted} />}
-                        </TouchableOpacity>}
+                        </TouchableOpacity>
                       </ScrollView>}
                     </View>
                   </View>
                 })}
-                </View>
-
-                {cashoutSemDivisao > 0 && <Text style={ss.cashoutSemDivisao}>{`Cashout lançado só no total do dia: R$ ${formatValorKpi(cashoutSemDivisao)}. Preencha por clube para dividir.`}</Text>}
-
-                <View style={ss.diaRodape}>
-                  {!diaTravado && locaisDisponiveis.map((local) => <TouchableOpacity key={local} accessibilityRole="button" accessibilityLabel={`Adicionar ${dadosVisuaisLocal(local).nome} a este dia`} style={ss.chipAddClube} onPress={() => void adicionarLocalSessao(mesBaseSessao, dataSessao, local)}>
-                    <Text style={ss.chipAddClubeTexto}>+ {dadosVisuaisLocal(local).nome}</Text>
-                  </TouchableOpacity>)}
-                  <View style={{ flex: 1 }} />
-                  <TouchableOpacity
-                    accessibilityRole="button"
-                    accessibilityLabel={`Opções do dia ${dataFormatada}`}
-                    style={ss.botaoDia}
-                    onPress={() => setMenuAcoes({
-                      titulo: dataFormatada,
-                      acoes: [
-                        { rotulo: diaTravado ? 'Destravar dia' : 'Travar dia', icone: diaTravado ? 'lock-open-outline' : 'lock-closed-outline', onPress: () => void alternarBloqueioDia(dataSessao, !diaTravado) },
-                        ...(diaTravado ? [] : [{ rotulo: 'Excluir dia inteiro', icone: 'trash-outline' as const, perigo: true, onPress: () => setSessaoExcluirConfirmar({ dataCartao: dataSessao, mesBase: mesBaseSessao, itens }) }])
-                      ]
-                    })}
-                  >
-                    <Ionicons name="ellipsis-horizontal" size={16} color={colors.textSecondary} />
-                    <Text style={ss.botaoDiaTexto}>Dia</Text>
-                  </TouchableOpacity>
-                </View>
               </View>}
             </View>
           )
         })}
-        </View>
+        </View>}
 
-        {sessoesAgrupadas.length === 0 && (
+        {!sessaoAtiva && diasListados.length === 0 && (
           <View style={ss.vazio}>
             <Text style={ss.vazioTitulo}>Nenhuma sessão neste mês</Text>
-            <Text style={ss.vazioTexto}>Lance o primeiro buy-in e o dia aparece aqui.</Text>
-            <TouchableOpacity accessibilityRole="button" style={ss.vazioBotao} onPress={() => abrirModalNovo()}>
-              <Text style={ss.vazioBotaoTexto}>Adicionar buy-in</Text>
+            <Text style={ss.vazioTexto}>Abra uma sessão e escolha cash game ou torneio.</Text>
+            <TouchableOpacity accessibilityRole="button" style={ss.vazioBotao} onPress={abrirNovaSessao}>
+              <Text style={ss.vazioBotaoTexto}>Adicionar sessão</Text>
             </TouchableOpacity>
           </View>
         )}
@@ -1565,15 +1373,9 @@ export function PokerScreen() {
 
       {visualizacaoSessoes === 'resumido' && <TouchableOpacity
         accessibilityRole="button"
-        accessibilityLabel="Adicionar lançamento ou sessão"
+        accessibilityLabel={sessaoAtiva ? 'Adicionar jogo à sessão ativa' : 'Adicionar sessão'}
         style={[ss.fab, desktop && ss.fabDesktop]}
-        onPress={() => setMenuAcoes({
-          titulo: 'Adicionar',
-          acoes: [
-            { rotulo: 'Novo buy-in', icone: 'cash-outline', onPress: () => abrirModalNovo() },
-            { rotulo: 'Nova sessão (dia sem buy-in)', icone: 'calendar-outline', onPress: abrirNovaSessao }
-          ]
-        })}
+        onPress={() => sessaoAtiva ? abrirWizardSessao(sessaoAtiva) : abrirNovaSessao()}
       >
         <Ionicons name="add" size={28} color="#fff" />
       </TouchableOpacity>}
@@ -1618,359 +1420,117 @@ export function PokerScreen() {
         </View>
       </Modal>
 
-      {/* ======================================================== */}
-      {/* MODAL CASHOUT POR LOCAL (ABRE UMA LINHA POR LOCAL E SOMA) */}
-      {/* ======================================================== */}
+      {/* SESSÃO ATIVA: assistente de 4 etapas (modalidade, jogo, buy-in, pagamento) */}
+      <PokerSessaoWizard
+        visible={Boolean(wizardContexto)}
+        contexto={wizardContexto}
+        configuracoesLocais={configuracoesLocais}
+        taxaPadraoPercentual={taxaPadraoPercentual}
+        dadosVisuaisLocal={dadosVisuaisLocal}
+        onCancelar={() => setWizardContexto(null)}
+        onConfirmar={confirmarWizardSessao}
+      />
+
+      {(() => {
+        const sessaoDoJogo = modalJogo ? sessoesDB.find((sessao) => sessao.jogos.some((jogo) => jogo.id === modalJogo.jogoId)) || null : null
+        const jogoDB = sessaoDoJogo?.jogos.find((jogo) => jogo.id === modalJogo?.jogoId) || null
+        const jogoAberto = sessaoDoJogo && jogoDB ? jogoParaVisao(jogoDB, sessaoDoJogo) : null
+        return <PokerJogoSessaoModal
+          visible={Boolean(jogoAberto)}
+          modo={modalJogo?.modo || 'detalhes'}
+          jogo={jogoAberto}
+          titulo={jogoAberto ? rotuloJogoSessao(jogoAberto) : ''}
+          lancamentos={sessaoDoJogo && jogoDB ? lancamentosDoJogoDB(jogoDB, sessaoDoJogo) : []}
+          onTrocarModo={(modo) => setModalJogo((atual) => atual && { ...atual, modo })}
+          onFechar={() => setModalJogo(null)}
+          onAdicionarCashoutParcial={(valor) => adicionarCashoutParcialJogo(modalJogo?.jogoId || '', valor)}
+          onFinalizar={(dados) => finalizarJogoSessao(modalJogo?.jogoId || '', dados)}
+        />
+      })()}
+
+      <Modal visible={encerrarSessaoConfirmar} transparent animationType="fade" onRequestClose={() => setEncerrarSessaoConfirmar(false)}>
+        <View style={styles.modalOverlay}>
+          <View style={styles.modalCard}>
+            <Text style={styles.modalTitulo}>Encerrar sessão ativa?</Text>
+            {(() => {
+              const ativos = (sessaoAtiva?.jogos || []).filter((jogo) => !jogo.finalizado_em && lancamentosDoJogo(jogo).length > 0).length
+              const bloqueado = ativos > 0
+              return <>
+                {bloqueado
+                  ? <Text style={[styles.modalSub, { color: '#B45309', fontWeight: '700' }]}>Encerre os jogos ativos antes de encerrar a sessão.</Text>
+                  : <Text style={styles.modalSub}>Depois de encerrar, o resultado do mês e as sessões anteriores voltam a aparecer e você pode abrir uma nova sessão.</Text>}
+                <View style={ss.encerrarBotoes}>
+                  <TouchableOpacity accessibilityRole="button" accessibilityState={{ disabled: bloqueado }} disabled={bloqueado} style={[ss.ativaBotaoPrimario, bloqueado && { opacity: 0.4 }]} onPress={() => void encerrarSessaoAtiva()}>
+                    <Text style={ss.ativaBotaoPrimarioTexto}>Encerrar sessão</Text>
+                  </TouchableOpacity>
+                  <TouchableOpacity accessibilityRole="button" style={ss.sheetCancelar} onPress={() => setEncerrarSessaoConfirmar(false)}>
+                    <Text style={ss.sheetCancelarTexto}>Continuar jogando</Text>
+                  </TouchableOpacity>
+                </View>
+              </>
+            })()}
+          </View>
+        </View>
+      </Modal>
+
+      {/* ENCERRAR CLUBE: fecha o clube atual e continua a sessão em outro */}
+      <Modal visible={trocaClubeAberta} transparent animationType="fade" onRequestClose={() => setTrocaClubeAberta(false)}>
+        <View style={styles.modalOverlay}>
+          <View style={styles.modalCard}>
+            <View style={styles.modalHeader}><View style={{ flex: 1 }}><Text style={styles.modalTitulo}>Encerrar clube</Text><Text style={styles.modalSub}>{sessaoAtiva ? `${dadosVisuaisLocal(clubeSessaoAtiva(sessaoAtiva)).nome} será encerrado e a sessão continua ativa no clube que você escolher.` : ''}</Text></View><TouchableOpacity onPress={() => setTrocaClubeAberta(false)}><Ionicons name="close" size={22} color={colors.muted} /></TouchableOpacity></View>
+            <Text style={styles.inputLabel}>Próximo clube</Text>
+            <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8 }}>{locaisCadastrados
+              .filter((local) => !sessaoAtiva || nomeLocalCanonico(local, configuracoesLocais) !== nomeLocalCanonico(clubeSessaoAtiva(sessaoAtiva), configuracoesLocais))
+              .map((local) => {
+                const visual = dadosVisuaisLocal(local)
+                const ativo = novoClubeSessao === local
+                return <TouchableOpacity key={local} accessibilityRole="button" accessibilityState={{ selected: ativo }} style={[ss.novaSessaoClube, ativo && ss.novaSessaoClubeAtivo]} onPress={() => setNovoClubeSessao(local)}>
+                  <LogoClube nome={visual.nome} cor={visual.cor} logo={visual.logo} tamanho={24} />
+                  <Text style={[ss.novaSessaoClubeTexto, ativo && { color: colors.primary }]}>{visual.nome}</Text>
+                </TouchableOpacity>
+              })}</View>
+            <View style={styles.modalBotoes}>
+              <TouchableOpacity style={styles.btnCancelar} onPress={() => setTrocaClubeAberta(false)}><Text style={styles.btnCancelarTexto}>Cancelar</Text></TouchableOpacity>
+              <TouchableOpacity style={[styles.btnSalvar, (!novoClubeSessao || trocandoClube) && { opacity: 0.5 }]} disabled={!novoClubeSessao || trocandoClube} onPress={() => void confirmarTrocaClube()}>{trocandoClube ? <ActivityIndicator color="#fff" /> : <Text style={styles.btnSalvarTexto}>Trocar de clube</Text>}</TouchableOpacity>
+            </View>
+          </View>
+        </View>
+      </Modal>
+
+      {/* MODAL NOVA SESSÃO: data e clube */}
       <Modal visible={modalNovaSessaoVisible} transparent animationType="fade" onRequestClose={() => setModalNovaSessaoVisible(false)}>
         <KeyboardAvoidingView behavior={Platform.OS === 'ios' ? 'padding' : undefined} style={styles.modalOverlay}>
           <View style={styles.modalCard}>
-            <View style={styles.modalHeader}><View><Text style={styles.modalTitulo}>Nova sessão</Text><Text style={styles.modalSub}>Defina a data da sessão e o primeiro local.</Text></View><TouchableOpacity onPress={() => setModalNovaSessaoVisible(false)}><Ionicons name="close" size={22} color={colors.muted} /></TouchableOpacity></View>
+            <View style={styles.modalHeader}><View><Text style={styles.modalTitulo}>Nova sessão</Text><Text style={styles.modalSub}>Escolha a data e o clube. Em seguida você diz se vai jogar cash game ou torneio.</Text></View><TouchableOpacity onPress={() => setModalNovaSessaoVisible(false)}><Ionicons name="close" size={22} color={colors.muted} /></TouchableOpacity></View>
             <ScrollView>
               <Text style={styles.inputLabel}>Data da sessão</Text>
               <TouchableOpacity style={styles.formMonthButton} onPress={() => { setMesCalendario(chaveMesDaDataCartao(formDataCartao, formMesBase)); setCalendarioAberto(!calendarioAberto) }}><Text style={styles.formMonthButtonText}>{formatarDataPoker(formDataCartao, formMesBase)}</Text><Ionicons name="calendar-outline" size={16} color={colors.primary} /></TouchableOpacity>
               {calendarioAberto && <View style={styles.calendarPanel}><View style={styles.calendarHeader}><TouchableOpacity style={styles.calendarNavButton} onPress={() => setMesCalendario((mes) => deslocarMes(mes, -1))}><Ionicons name="chevron-back" size={18} color={colors.primary} /></TouchableOpacity><Text style={styles.calendarMonthTitle}>{rotuloMesBase(mesCalendario)}</Text><TouchableOpacity style={styles.calendarNavButton} onPress={() => setMesCalendario((mes) => deslocarMes(mes, 1))}><Ionicons name="chevron-forward" size={18} color={colors.primary} /></TouchableOpacity></View><View style={styles.calendarGrid}>{['D','S','T','Q','Q','S','S'].map((d,i)=><Text key={`weekday-${i}`} style={styles.calendarWeekday}>{d}</Text>)}{diasCalendario.map((dia,i)=>!dia?<View key={`empty-${i}`} style={styles.calendarDayEmpty}/>:<TouchableOpacity key={dia} style={[styles.calendarDayButton, formDataCartao===dataCartaoSelecionada(dia,mesCalendario)&&styles.calendarDayButtonSelected]} onPress={()=>{setFormDataCartao(dataCartaoSelecionada(dia,mesCalendario));setCalendarioAberto(false)}}><Text style={styles.calendarDayText}>{dia}</Text></TouchableOpacity>)}</View><TouchableOpacity style={styles.calendarTodayButton} onPress={()=>{setFormDataCartao(dataPokerHoje());setMesCalendario(mesBaseHojeKey());setCalendarioAberto(false)}}><Text style={styles.calendarTodayButtonText}>Voltar para hoje</Text></TouchableOpacity></View>}
-              <Text style={[styles.inputLabel, { marginTop: 14 }]}>Local</Text>
-              <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8 }}>{locaisCadastrados.map((local) => <TouchableOpacity key={local} style={[styles.btnAdicionarNaSessao, formLocal === local && { backgroundColor: '#DCFCE7' }]} onPress={() => setFormLocal(local)}><Text style={styles.btnAdicionarNaSessaoTexto}>{local}</Text></TouchableOpacity>)}</View>
-              <View style={styles.modalBotoes}><TouchableOpacity style={styles.btnCancelar} onPress={() => setModalNovaSessaoVisible(false)}><Text style={styles.btnCancelarTexto}>Cancelar</Text></TouchableOpacity><TouchableOpacity style={styles.btnSalvar} onPress={() => void confirmarNovaSessao()}><Text style={styles.btnSalvarTexto}>Criar sessão</Text></TouchableOpacity></View>
+              <Text style={[styles.inputLabel, { marginTop: 14 }]}>Clube</Text>
+              <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8 }}>{locaisCadastrados.map((local) => {
+                const visual = dadosVisuaisLocal(local)
+                const ativo = formLocal === local
+                return <TouchableOpacity key={local} accessibilityRole="button" accessibilityState={{ selected: ativo }} style={[ss.novaSessaoClube, ativo && ss.novaSessaoClubeAtivo]} onPress={() => setFormLocal(local)}>
+                  <LogoClube nome={visual.nome} cor={visual.cor} logo={visual.logo} tamanho={24} />
+                  <Text style={[ss.novaSessaoClubeTexto, ativo && { color: colors.primary }]}>{visual.nome}</Text>
+                </TouchableOpacity>
+              })}</View>
+              <Text style={ss.novaSessaoAviso}>Só pode haver uma sessão ativa por vez. Enquanto ela estiver aberta, o resultado do mês e as sessões anteriores ficam ocultos.</Text>
+              <View style={styles.modalBotoes}><TouchableOpacity style={styles.btnCancelar} onPress={() => setModalNovaSessaoVisible(false)}><Text style={styles.btnCancelarTexto}>Cancelar</Text></TouchableOpacity><TouchableOpacity style={styles.btnSalvar} onPress={() => void confirmarNovaSessao()}><Text style={styles.btnSalvarTexto}>Iniciar sessão</Text></TouchableOpacity></View>
             </ScrollView>
           </View>
         </KeyboardAvoidingView>
       </Modal>
 
-      <Modal visible={modalCashoutVisible} transparent animationType="fade">
-        <KeyboardAvoidingView
-          behavior={Platform.OS === 'ios' ? 'padding' : undefined}
-          style={styles.modalOverlay}
-        >
-          <View style={[styles.modalCard, styles.cashoutModalCard]}>
-            <View style={styles.modalHeader}>
-              <View>
-                <Text style={styles.modalTitulo}>Cashout ({formatarDataPokerCurta(cashoutDataAlvo, cashoutMesBaseAlvo)})</Text>
-              </View>
-              <TouchableOpacity onPress={() => setModalCashoutVisible(false)}>
-                <Ionicons name="close" size={22} color={colors.muted} />
-              </TouchableOpacity>
-            </View>
-
-            {/* Inputs por Local */}
-            <ScrollView style={{ maxHeight: 280 }} showsVerticalScrollIndicator={false}>
-              {Object.keys(cashoutInputsPorLocal).filter((localNome) => localNome !== 'Total').map((localNome) => (
-                <View key={localNome} style={styles.localCashoutItemRow}>
-                  <View style={styles.localCashoutLabelCol}>
-                    <View style={styles.localDot} />
-                    <Text numberOfLines={1} style={styles.localCashoutLabelText}>{configuracoesLocais.find((config) => config.nome.toLowerCase() === localNome.toLowerCase() || config.aliases?.some((alias) => alias.toLowerCase() === localNome.toLowerCase()))?.nome || localNome}</Text>
-                  </View>
-
-                  <View style={styles.cashoutInputActions}>
-                    <TextInput
-                      style={[styles.input, styles.inputCashoutLocal, { flex: 1, width: 0, minWidth: 0 }]}
-                      placeholder={cashoutValoresAnteriores[localNome] || '0,00'}
-                      placeholderTextColor="#C4A85A"
-                      keyboardType="numeric"
-                      value={cashoutInputsPorLocal[localNome]}
-                      onChangeText={(v) => handleAlterarInputLocal(localNome, v)}
-                    />
-                    <TouchableOpacity
-                      accessibilityRole="button"
-                      accessibilityLabel={`Apagar valor de cashout de ${localNome}`}
-                      style={styles.cashoutClearButton}
-                      onPress={() => handleAlterarInputLocal(localNome, '')}
-                    >
-                      <Ionicons name="backspace-outline" size={20} color="#92400E" />
-                    </TouchableOpacity>
-                  </View>
-                </View>
-              ))}
-            </ScrollView>
-
-            {/* SOMA TOTAL DOS INPUTS EM TEMPO REAL */}
-            <View style={styles.somaCashoutCard}>
-              <Text style={styles.somaCashoutLabel}>Total Cashout:</Text>
-              <TextInput
-                accessibilityLabel="Total de Cashout da sessão, somente leitura"
-                accessibilityHint="O total é calculado automaticamente com base nos valores por local."
-                style={styles.somaCashoutValor}
-                value={formatCurrency(somaCashoutModal)}
-                editable={false}
-                selectTextOnFocus={false}
-                showSoftInputOnFocus={false}
-              />
-            </View>
-
-            <View style={styles.modalBotoes}>
-              <TouchableOpacity
-                style={styles.btnCancelar}
-                onPress={() => setModalCashoutVisible(false)}
-              >
-                <Text style={styles.btnCancelarTexto}>Cancelar</Text>
-              </TouchableOpacity>
-
-              <TouchableOpacity disabled={salvandoCashout} style={[styles.btnSalvar, salvandoCashout && { opacity: 0.6 }]} onPress={salvarCashoutsModal}>
-                <Text style={styles.btnSalvarTexto}>{salvandoCashout ? 'Salvando…' : 'Confirmar'}</Text>
-              </TouchableOpacity>
-            </View>
-          </View>
-        </KeyboardAvoidingView>
-      </Modal>
-
-      {/* ======================================================== */}
-      {/* MODAL DROPDOWN (CAMPOS VERDES: LOCAL OU CARTÃO) */}
-      {/* ======================================================== */}
-      <Modal visible={modalDropdownVisible} transparent animationType="fade" statusBarTranslucent onRequestClose={() => setModalDropdownVisible(false)}>
-        <View style={styles.modalOverlay}>
-          <View style={styles.modalCard}>
-            <View style={styles.modalHeader}>
-              <Text style={styles.modalTitulo}>
-                Selecionar {dropdownConfig?.tipo === 'cartao' ? 'Cartão' : 'Local'}
-              </Text>
-              <TouchableOpacity onPress={() => setModalDropdownVisible(false)}>
-                <Ionicons name="close" size={22} color={colors.muted} />
-              </TouchableOpacity>
-            </View>
-
-            <ScrollView style={{ maxHeight: 240 }} showsVerticalScrollIndicator={false}>
-              {dropdownConfig?.tipo === 'cartao' && (
-                <TouchableOpacity
-                  style={styles.dropdownOption}
-                  onPress={() => selecionarOpcaoDropdown('')}
-                >
-                  <Text style={[styles.dropdownOptionText, { fontStyle: 'italic', color: colors.muted }]}>
-                    (Nenhum / Em branco)
-                  </Text>
-                </TouchableOpacity>
-              )}
-
-              {dropdownConfig?.opcoes.map((op) => (
-                <TouchableOpacity
-                  key={op}
-                  style={styles.dropdownOption}
-                  onPress={() => selecionarOpcaoDropdown(op)}
-                >
-                  <Text style={styles.dropdownOptionText}>{op}</Text>
-                  <Ionicons name="checkmark-circle-outline" size={18} color="#15803D" />
-                </TouchableOpacity>
-              ))}
-            </ScrollView>
-
-            <View style={styles.novoCadastroSection}>
-              <Text style={styles.inputLabel}>{dropdownConfig?.tipo === 'cartao' ? 'Usar este cartão neste lançamento:' : 'Cadastrar novo local:'}</Text>
-              <View style={styles.novoCadastroRow}>
-                <TextInput
-                  style={[styles.input, { flex: 1 }]}
-                  placeholder={dropdownConfig?.tipo === 'cartao' ? 'Nome do cartão...' : 'Nome do local...'}
-                  value={novoItemCadastroTexto}
-                  onChangeText={setNovoItemCadastroTexto}
-                />
-                <TouchableOpacity style={styles.btnCadastrarNovo} onPress={cadastrarNovoNoDropdown}>
-                  <Text style={styles.btnCadastrarNovoTexto}>Adicionar</Text>
-                </TouchableOpacity>
-              </View>
-            </View>
-          </View>
-        </View>
-      </Modal>
-
-      {/* ======================================================== */}
-      {/* MODAL NOVA ENTRADA / EDITAR ENTRADA */}
-      {/* ======================================================== */}
-      <Modal visible={modalNovoVisible} transparent animationType="fade">
-        <KeyboardAvoidingView
-          behavior={Platform.OS === 'ios' ? 'padding' : undefined}
-          style={styles.modalOverlay}
-        >
-          <View style={styles.modalCard}>
-            <View style={styles.modalHeader}>
-              <Text style={styles.modalTitulo}>
-                {itemEditando ? 'Editar Entrada de Poker' : 'Nova Entrada de Poker'}
-              </Text>
-              <TouchableOpacity onPress={() => setModalNovoVisible(false)}>
-                <Ionicons name="close" size={22} color={colors.muted} />
-              </TouchableOpacity>
-            </View>
-
-            <ScrollView showsVerticalScrollIndicator={false}>
-              {(!alvoLancamento && !itemEditando) && <>
-                <Text style={styles.inputLabel}>Data da sessão</Text>
-                  <TouchableOpacity style={styles.formMonthButton} onPress={() => {
-                    setMesCalendario(chaveMesDaDataCartao(formDataCartao, formMesBase))
-                    setCalendarioAberto((aberto) => !aberto)
-                  }}>
-                    <Text numberOfLines={1} style={styles.formMonthButtonText}>{formatarDataPoker(formDataCartao, formMesBase)}</Text>
-                    <Ionicons name="calendar-outline" size={16} color={colors.primary} />
-                  </TouchableOpacity>
-
-              {calendarioAberto && <View style={styles.calendarPanel}>
-                <View style={styles.calendarHeader}>
-                  <TouchableOpacity style={styles.calendarNavButton} accessibilityLabel="Mês anterior" onPress={() => setMesCalendario((mes) => deslocarMes(mes, -1))}><Ionicons name="chevron-back" size={18} color={colors.primary} /></TouchableOpacity>
-                  <Text style={styles.calendarMonthTitle}>{rotuloMesBase(mesCalendario)}</Text>
-                  <TouchableOpacity style={styles.calendarNavButton} accessibilityLabel="Próximo mês" onPress={() => setMesCalendario((mes) => deslocarMes(mes, 1))}><Ionicons name="chevron-forward" size={18} color={colors.primary} /></TouchableOpacity>
-                </View>
-                <View style={styles.calendarGrid}>
-                  {['D', 'S', 'T', 'Q', 'Q', 'S', 'S'].map((dia, indice) => <Text key={`sem-${indice}`} style={styles.calendarWeekday}>{dia}</Text>)}
-                  {diasCalendario.map((dia, indice) => {
-                    if (!dia) return <View key={`vazio-${indice}`} style={styles.calendarDayEmpty} />
-                    const selecionado = mesCalendario === chaveMesDaDataCartao(formDataCartao, formMesBase) && Number(formDataCartao.split(/[\/-]/)[0]) === dia
-                    return <TouchableOpacity key={`dia-${dia}`} style={[styles.calendarDayButton, selecionado && styles.calendarDayButtonSelected]} onPress={() => { setFormDataCartao(dataCartaoSelecionada(dia, mesCalendario)); setCalendarioAberto(false) }}><Text style={[styles.calendarDayText, selecionado && styles.calendarDayTextSelected]}>{dia}</Text></TouchableOpacity>
-                  })}
-                </View>
-                <TouchableOpacity style={styles.calendarTodayButton} onPress={() => { setFormDataCartao(dataPokerHoje()); setMesCalendario(mesBaseHojeKey()); setCalendarioAberto(false) }}><Text style={styles.calendarTodayButtonText}>Voltar para hoje</Text></TouchableOpacity>
-              </View>}
-              </>}
-
-              <View style={{ marginBottom: 12 }}>
-                <Text style={styles.inputLabel}>Mês da fatura</Text>
-                <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8 }}>
-                  {opcoesMesBase.map((opcao) => <TouchableOpacity key={opcao.valor} style={[styles.btnAdicionarNaSessao, formMesBase === opcao.valor && { backgroundColor: '#DCFCE7' }]} onPress={() => setFormMesBase(opcao.valor)}><Text style={[styles.btnAdicionarNaSessaoTexto, styles.invoiceMonthOptionText]}>{opcao.label}</Text></TouchableOpacity>)}
-                </View>
-              </View>
-
-              <View style={styles.formRow}>
-                <View style={{ flex: 1 }}>
-                  <Text style={styles.inputLabel}>Cartão:</Text>
-                  <View style={styles.formPickerRow}>
-                    <TextInput style={[styles.input, styles.formPickerInput]} placeholder="Nome do cartão" value={formCartao} onChangeText={selecionarCartaoFormulario} />
-                    <TouchableOpacity style={styles.formPickerButton} accessibilityLabel="Escolher cartão cadastrado" onPress={() => abrirDropdownFormulario('cartao')}><Ionicons name={formDropdownAberto === 'cartao' ? 'chevron-up' : 'chevron-down'} size={16} color={colors.primary} /></TouchableOpacity>
-                  </View>
-                  {formDropdownAberto === 'cartao' && (
-                    <ScrollView nestedScrollEnabled style={styles.formDropdownOptions}>
-                      <TouchableOpacity style={styles.formDropdownOption} onPress={() => { selecionarCartaoFormulario(''); setFormDropdownAberto(null) }}>
-                        <Text style={styles.formDropdownOptionText}>Nenhum cartão</Text>
-                      </TouchableOpacity>
-                      {cartoesCredito.map((cartao) => (
-                        <TouchableOpacity
-                          key={cartao.id}
-                          accessibilityRole="button"
-                          accessibilityLabel={`Selecionar cartão ${cartao.nome}`}
-                          style={[styles.pokerCartaoOption, { backgroundColor: cartao.cor || colors.primary }]}
-                          onPress={() => { selecionarCartaoFormulario(cartao.nome); setFormDropdownAberto(null) }}
-                        >
-                          <View style={styles.pokerCartaoOrb} />
-                          <View style={styles.pokerCartaoOptionTop}>
-                            <Ionicons name="hardware-chip-outline" size={22} color="#fff" />
-                            <Text style={styles.pokerCartaoBandeira}>{cartao.bandeira.toUpperCase()}</Text>
-                          </View>
-                          <View style={styles.pokerCartaoOptionBottom}>
-                            <View style={{ flex: 1 }}>
-                              <Text style={styles.pokerCartaoLabel}>CARTÃO DE CRÉDITO</Text>
-                              <Text numberOfLines={1} style={styles.pokerCartaoNome}>{cartao.nome}</Text>
-                            </View>
-                            {formCartao === cartao.nome && <Ionicons name="checkmark-circle" size={21} color="#fff" />}
-                          </View>
-                        </TouchableOpacity>
-                      ))}
-                      {cartoesCredito.length === 0 && <Text style={styles.pokerCartaoEmpty}>Nenhum cartão ativo. Você também pode informar um nome manualmente.</Text>}
-                    </ScrollView>
-                  )}
-                </View>
-
-                {(!alvoLancamento && !itemEditando) && <View style={{ flex: 1 }}>
-                  <Text style={styles.inputLabel}>Local:</Text>
-                  <View style={styles.formPickerRow}>
-                    <TextInput style={[styles.input, styles.formPickerInput]} placeholder="Nome do clube" value={formLocal} onChangeText={setFormLocal} />
-                    <TouchableOpacity style={styles.formPickerButton} accessibilityLabel="Escolher clube cadastrado" onPress={() => abrirDropdownFormulario('local')}><Ionicons name={formDropdownAberto === 'local' ? 'chevron-up' : 'chevron-down'} size={16} color={colors.primary} /></TouchableOpacity>
-                  </View>
-                  {formDropdownAberto === 'local' && <ScrollView nestedScrollEnabled style={styles.formDropdownOptions}>{locaisCadastrados.map((op) => <TouchableOpacity key={op} style={styles.formDropdownOption} onPress={() => { selecionarLocalNovaEntrada(op); setFormDropdownAberto(null) }}><Text style={styles.formDropdownOptionText}>{op}</Text></TouchableOpacity>)}</ScrollView>}
-                </View>}
-              </View>
-
-              <View style={styles.formRow}>
-                <View style={{ flex: 1 }}>
-                  <Text style={styles.inputLabel}>Valor Buy-in (R$):</Text>
-                  <TextInput
-                    style={[styles.input, styles.inputAmarelo]}
-                    placeholder="0,00"
-                    keyboardType="numeric"
-                    value={formValor}
-                    onChangeText={handleMudarValor}
-                  />
-                </View>
-
-                <View style={{ flex: 1 }}>
-                  <Text style={styles.inputLabel}>Taxa (R$):</Text>
-                  <TextInput
-                    style={[styles.input, styles.inputTaxaSomenteLeitura]}
-                    placeholder="0,00"
-                    value={formTaxa}
-                    editable={false}
-                    selectTextOnFocus={false}
-                  />
-                </View>
-              </View>
-
-              <View style={[styles.aplicarTaxaRow, aplicarTaxa ? styles.aplicarTaxaRowAtiva : styles.aplicarTaxaRowInativa]}>
-                <View style={[styles.aplicarTaxaIcon, aplicarTaxa && styles.aplicarTaxaIconAtivo]}><Ionicons name="pricetag-outline" size={17} color={aplicarTaxa ? '#15803D' : colors.muted} /></View>
-                <View style={{ flex: 1 }}>
-                  <Text style={styles.aplicarTaxaTitulo}>{aplicarTaxa ? 'Taxa ativada' : 'Taxa desativada'}</Text>
-                  <Text style={styles.aplicarTaxaSub}>{aplicarTaxa ? `${taxaPadraoPercentual}% calculados automaticamente sobre o buy-in` : 'Nenhuma taxa será adicionada'}</Text>
-                </View>
-                <View style={styles.aplicarTaxaControle}>
-                  <Toggle accessibilityLabel="Aplicar taxa" value={aplicarTaxa} onValueChange={handleToggleTaxa} corAtiva="#22C55E" />
-                  <Text style={[styles.aplicarTaxaEstado, aplicarTaxa && styles.aplicarTaxaEstadoAtivo]}>{aplicarTaxa ? 'Sim' : 'Não'}</Text>
-                </View>
-              </View>
-
-              <View style={styles.modalBotoes}>
-                {itemEditando && !diasBloqueados[itemEditando.data_cartao] && (
-                  <TouchableOpacity
-                    style={styles.btnExcluir}
-                    onPress={() => excluirEntrada(itemEditando.id)}
-                  >
-                    <Ionicons name="trash-outline" size={16} color="#DC2626" />
-                    <Text style={styles.btnExcluirTexto}>Excluir</Text>
-                  </TouchableOpacity>
-                )}
-                {itemEditando && diasBloqueados[itemEditando.data_cartao] && <Text style={styles.avisoDiaTravado}>Dia travado: reabra para excluir.</Text>}
-
-                <TouchableOpacity
-                  style={styles.btnCancelar}
-                  onPress={() => setModalNovoVisible(false)}
-                >
-                  <Text style={styles.btnCancelarTexto}>Cancelar</Text>
-                </TouchableOpacity>
-
-                <TouchableOpacity style={styles.btnSalvar} onPress={salvarEntrada}>
-                  <Text style={styles.btnSalvarTexto}>Salvar Entrada</Text>
-                </TouchableOpacity>
-              </View>
-            </ScrollView>
-          </View>
-        </KeyboardAvoidingView>
-      </Modal>
-      <Modal visible={Boolean(itemExcluirConfirmar)} transparent animationType="fade" onRequestClose={() => setItemExcluirConfirmar(null)}>
+      <Modal visible={Boolean(sessaoDBExcluir)} transparent animationType="fade" onRequestClose={() => setSessaoDBExcluir(null)}>
         <View style={styles.modalOverlay}>
           <View style={styles.modalCard}>
             <View style={styles.deleteConfirmIcon}><Ionicons name="trash-outline" size={23} color="#DC2626" /></View>
-            <Text style={styles.modalTitulo}>Excluir lançamento?</Text>
-            <Text style={styles.modalSub}>O lançamento de {formatarDataPoker(itemExcluirConfirmar?.data_cartao, itemExcluirConfirmar?.mes_base)} será removido permanentemente.</Text>
+            <Text style={styles.modalTitulo}>Excluir clube da sessão?</Text>
+            <Text style={styles.modalSub}>{sessaoDBExcluir ? `${dadosVisuaisLocal(sessaoDBExcluir.local).nome} em ${formatarDataPoker(sessaoDBExcluir.data, sessaoDBExcluir.data.slice(0, 7))}, com ${sessaoDBExcluir.jogos.length} ${sessaoDBExcluir.jogos.length === 1 ? 'jogo' : 'jogos'} e todas as movimentações, será apagada.` : ''}</Text>
             <View style={styles.modalBotoes}>
-              <TouchableOpacity style={styles.btnCancelar} onPress={() => setItemExcluirConfirmar(null)}><Text style={styles.btnCancelarTexto}>Cancelar</Text></TouchableOpacity>
-              <TouchableOpacity style={styles.btnExcluirConfirmar} onPress={() => { const id = itemExcluirConfirmar?.id; setItemExcluirConfirmar(null); if (id) void excluirEntrada(id) }}><Text style={styles.btnExcluirConfirmarTexto}>Excluir lançamento</Text></TouchableOpacity>
-            </View>
-          </View>
-        </View>
-      </Modal>
-      <Modal visible={Boolean(sessaoExcluirConfirmar)} transparent animationType="fade" onRequestClose={() => setSessaoExcluirConfirmar(null)}>
-        <View style={styles.modalOverlay}>
-          <View style={styles.modalCard}>
-            <View style={styles.deleteConfirmIcon}><Ionicons name="trash-outline" size={23} color="#DC2626" /></View>
-            <Text style={styles.modalTitulo}>Excluir a sessão inteira?</Text>
-            <Text style={styles.modalSub}>Serão removidos {sessaoExcluirConfirmar?.itens.length || 0} lançamentos e o cash out de {formatarDataPoker(sessaoExcluirConfirmar?.dataCartao, sessaoExcluirConfirmar?.mesBase)}. Essa ação não pode ser desfeita.</Text>
-            <View style={styles.modalBotoes}>
-              <TouchableOpacity style={styles.btnCancelar} onPress={() => setSessaoExcluirConfirmar(null)}><Text style={styles.btnCancelarTexto}>Cancelar</Text></TouchableOpacity>
-              <TouchableOpacity style={styles.btnExcluirConfirmar} onPress={() => { const alvo = sessaoExcluirConfirmar; setSessaoExcluirConfirmar(null); if (alvo) void excluirSessaoCompleta(alvo.dataCartao, alvo.mesBase) }}><Text style={styles.btnExcluirConfirmarTexto}>Excluir sessão</Text></TouchableOpacity>
-            </View>
-          </View>
-        </View>
-      </Modal>
-      <Modal visible={Boolean(localSessaoExcluirConfirmar)} transparent animationType="fade" onRequestClose={() => setLocalSessaoExcluirConfirmar(null)}>
-        <View style={styles.modalOverlay}>
-          <View style={styles.modalCard}>
-            <View style={styles.deleteConfirmIcon}><Ionicons name="trash-outline" size={23} color="#DC2626" /></View>
-            <Text style={styles.modalTitulo}>Excluir local da sessão?</Text>
-            <Text style={styles.modalSub}>O local {localSessaoExcluirConfirmar?.local} e {localSessaoExcluirConfirmar?.itens.length || 0} lançamentos serão removidos desta sessão.</Text>
-            <View style={styles.modalBotoes}>
-              <TouchableOpacity style={styles.btnCancelar} onPress={() => setLocalSessaoExcluirConfirmar(null)}><Text style={styles.btnCancelarTexto}>Cancelar</Text></TouchableOpacity>
-              <TouchableOpacity style={styles.btnExcluirConfirmar} onPress={() => { const alvo = localSessaoExcluirConfirmar; setLocalSessaoExcluirConfirmar(null); if (alvo) void excluirLocalSessao(alvo) }}><Text style={styles.btnExcluirConfirmarTexto}>Excluir local</Text></TouchableOpacity>
+              <TouchableOpacity style={styles.btnCancelar} onPress={() => setSessaoDBExcluir(null)}><Text style={styles.btnCancelarTexto}>Cancelar</Text></TouchableOpacity>
+              <TouchableOpacity style={styles.btnExcluirConfirmar} onPress={() => void confirmarExclusaoSessaoDB()}><Text style={styles.btnExcluirConfirmarTexto}>Excluir</Text></TouchableOpacity>
             </View>
           </View>
         </View>
@@ -2024,6 +1584,44 @@ const styles = StyleSheet.create({
   viewModeTabButton: {
     minWidth: 62,
     paddingHorizontal: 6
+  },
+  viewModeMenuButton: {
+    flex: 1,
+    minWidth: 0,
+    paddingVertical: 8,
+    gap: 6
+  },
+  viewModeMenuButtonText: {
+    fontSize: 12
+  },
+  viewModeSubSwitch: {
+    flexDirection: 'row',
+    alignSelf: 'flex-start',
+    gap: 2,
+    padding: 3,
+    marginTop: -6,
+    marginBottom: 14,
+    borderRadius: 9,
+    backgroundColor: colors.border
+  },
+  viewModeSubButton: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 4,
+    paddingHorizontal: 12,
+    paddingVertical: 5,
+    borderRadius: 7
+  },
+  viewModeSubButtonActive: {
+    backgroundColor: colors.surface
+  },
+  viewModeSubButtonText: {
+    fontSize: 11,
+    fontWeight: '700',
+    color: colors.textSecondary
+  },
+  viewModeSubButtonTextActive: {
+    color: colors.primary
   },
   viewModeButtonActive: {
     borderColor: colors.primary,
@@ -3404,6 +3002,32 @@ const styles = StyleSheet.create({
 // Estilos da aba Sessões unificada: cards brancos, cor do clube só na faixa e no logo,
 // verde/vermelho só para resultado.
 const ss = StyleSheet.create({
+  logosEmpilhados: { flexDirection: 'row', alignItems: 'center' },
+  logoEmpilhado: { borderRadius: 8, borderWidth: 2, borderColor: colors.surface },
+  clubeJogos: { paddingHorizontal: 10, paddingBottom: 6 },
+  jogoLinha: { flexDirection: 'row', alignItems: 'center', gap: 8, paddingVertical: 9, paddingHorizontal: 4, borderTopWidth: 1, borderTopColor: '#F1EEE6' },
+  ativaCabecalho: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 8 },
+  ativaSelo: { flexDirection: 'row', alignItems: 'center', gap: 6, paddingVertical: 4, paddingHorizontal: 10, borderRadius: 999, backgroundColor: '#FDE9C8' },
+  ativaSeloTexto: { fontSize: 11, fontWeight: '900', color: '#B45309', textTransform: 'uppercase', letterSpacing: 0.6 },
+  ativaData: { fontSize: 12, fontWeight: '700', color: colors.textSecondary },
+  ativaClube: { flexDirection: 'row', alignItems: 'center', gap: 12 },
+  ativaClubeNome: { fontSize: 20, fontWeight: '900', color: colors.text },
+  ativaClubeSub: { fontSize: 13, color: colors.textSecondary, marginTop: 1 },
+  ativaAddJogo: { minHeight: 46, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 8, borderRadius: 12, backgroundColor: colors.primary },
+  ativaAddJogoTexto: { fontSize: 15, fontWeight: '800', color: '#fff' },
+  encerradosCaixa: { borderRadius: 12, backgroundColor: colors.surface, borderWidth: 1, borderColor: '#F0DDB8', paddingHorizontal: 12, paddingVertical: 8 },
+  encerradosTopo: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', paddingBottom: 4 },
+  encerradosTotal: { fontSize: 13, fontWeight: '900' },
+  clubesEncerradosTitulo: { fontSize: 11, fontWeight: '800', color: colors.muted, textTransform: 'uppercase', letterSpacing: 0.4 },
+  clubeEncerradoLinha: { flexDirection: 'row', alignItems: 'center', gap: 10, paddingVertical: 8 },
+  clubeEncerradoDivisor: { borderTopWidth: 1, borderTopColor: colors.border },
+  clubeEncerradoNome: { flex: 1, minWidth: 0, fontSize: 14, fontWeight: '700', color: colors.text },
+  clubeEncerradoJogos: { fontSize: 12, fontWeight: '600', color: colors.muted },
+  clubeEncerradoResultado: { fontSize: 14, fontWeight: '800' },
+  ativaRodape: { flexDirection: 'row', gap: 8, paddingTop: 2 },
+  ativaRodapeBotao: { flex: 1, minWidth: 0, minHeight: 42, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 6, paddingHorizontal: 8, borderRadius: 12, borderWidth: 1, borderColor: '#F0DDB8', backgroundColor: colors.surface },
+  ativaRodapeTexto: { flexShrink: 1, fontSize: 14, fontWeight: '800', color: colors.primary },
+  sessaoClubeNome: { fontSize: 13, fontWeight: '700', color: colors.text, flexShrink: 1 },
   mesNav: { flexDirection: 'row', alignItems: 'center', gap: 8, marginBottom: 12 },
   mesSeta: { width: 44, height: 44, borderRadius: 12, borderWidth: 1, borderColor: colors.border, backgroundColor: colors.surface, alignItems: 'center', justifyContent: 'center' },
   mesRotulo: { flex: 1, minHeight: 44, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 6 },
@@ -3479,5 +3103,31 @@ const ss = StyleSheet.create({
   sheetItem: { minHeight: 48, flexDirection: 'row', alignItems: 'center', gap: 12, paddingHorizontal: 12, borderRadius: 12, backgroundColor: colors.surface },
   sheetItemTexto: { fontSize: 15, fontWeight: '700', color: colors.text },
   sheetCancelar: { minHeight: 46, alignItems: 'center', justifyContent: 'center', marginTop: 6 },
-  sheetCancelarTexto: { fontSize: 15, fontWeight: '800', color: colors.textSecondary }
+  sheetCancelarTexto: { fontSize: 15, fontWeight: '800', color: colors.textSecondary },
+  // Sessão ativa
+  ativaAlerta: { backgroundColor: '#FFF7E6', borderWidth: 1, borderColor: '#F3C98B', borderRadius: 18, padding: 16, gap: 14, marginBottom: 14 },
+  ativaJogos: { gap: 6 },
+  ativaJogoTexto: { fontSize: 13, fontWeight: '800', color: colors.text },
+  ativaBotaoPrimario: { minHeight: 44, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 6, paddingHorizontal: 16, borderRadius: 12, backgroundColor: colors.primary },
+  ativaBotaoPrimarioTexto: { fontSize: 14, fontWeight: '800', color: '#fff' },
+  ativaBotaoSecundario: { minHeight: 44, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 6, paddingHorizontal: 14, borderRadius: 12, borderWidth: 1, borderColor: colors.border, backgroundColor: colors.surface },
+  ativaBotaoSecundarioTexto: { fontSize: 14, fontWeight: '800', color: colors.primary },
+  novaSessaoClube: { minHeight: 42, flexDirection: 'row', alignItems: 'center', gap: 8, paddingHorizontal: 12, borderRadius: 999, borderWidth: 1, borderColor: colors.border, backgroundColor: colors.surface },
+  novaSessaoClubeAtivo: { borderWidth: 2, borderColor: colors.primary, backgroundColor: '#EEF5F1' },
+  novaSessaoClubeTexto: { fontSize: 14, fontWeight: '800', color: colors.textSecondary },
+  novaSessaoAviso: { marginTop: 14, fontSize: 12, color: colors.textSecondary },
+  encerrarBotoes: { gap: 8, marginTop: 16 },
+  ativaJogoCard: { borderRadius: 12, backgroundColor: colors.surface, borderWidth: 1, borderColor: '#F3C98B', overflow: 'hidden' },
+  ativaJogoCardFinalizado: { borderColor: colors.border, opacity: 0.85 },
+  ativaJogoTopo: { flexDirection: 'row', alignItems: 'center', gap: 8, paddingLeft: 12, paddingRight: 8, paddingVertical: 10 },
+  ativaJogoSub: { fontSize: 12, color: colors.textSecondary },
+  ativaJogoResultado: { fontSize: 14, fontWeight: '900' },
+  // Os 3 botões sempre numa linha: dividem a largura e o texto encolhe se faltar espaço.
+  ativaJogoBotoes: { flexDirection: 'row', flexWrap: 'nowrap', gap: 6, paddingHorizontal: 10, paddingBottom: 10 },
+  ativaJogoAcao: { flex: 1, minWidth: 0, minHeight: 36, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 4, paddingHorizontal: 6, borderRadius: 10, backgroundColor: '#EEF5F1' },
+  ativaJogoFinalizar: { backgroundColor: colors.primary },
+  ativaJogoAcaoTexto: { flexShrink: 1, fontSize: 13, fontWeight: '800', color: colors.primary },
+  led: { width: 10, height: 10, borderRadius: 5 },
+  ledAceso: { backgroundColor: '#22C55E', shadowColor: '#22C55E', shadowOpacity: 0.8, shadowRadius: 4, shadowOffset: { width: 0, height: 0 } },
+  ledApagado: { backgroundColor: '#CBD5E1' },
 })

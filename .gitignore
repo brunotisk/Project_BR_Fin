@@ -10,3 +10,4 @@ android/
 *.tsbuildinfo
 expo-env.d.ts
 .DS_Store
+backups/

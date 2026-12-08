@@ -66,6 +66,36 @@ export const LANCAMENTOS_POKER_INICIAIS: LancamentoPoker[] = [
 export type CashoutPorLocal = Record<string, number>
 export type CashoutsPokerMap = Record<string, CashoutPorLocal>
 export type SessaoPoker = { id: string; mes_base: string; data_cartao: string; locais: string[]; criado_em?: string }
+/** Jogo lançado dentro da sessão ativa: cash game ou torneio (com o torneio escolhido na agenda, quando houver). */
+export type JogoSessaoPokerAtiva = {
+  id: string
+  tipo: 'cash' | 'torneio'
+  local: string
+  lancamento_id?: string
+  clube_nome?: string
+  torneio_id?: number | string
+  torneio_nome?: string
+  torneio_hora?: string
+  /** Valores do torneio na agenda, guardados para lançar rebuy/add-on depois. */
+  torneio_valores?: ValoresTorneioSessao
+  /** Cash game: Texas ou Omaha. */
+  variante?: 'texas' | 'omaha'
+  /** Lançamentos extras do mesmo jogo (rebuys, add-ons, fichas). */
+  lancamento_ids?: string[]
+  /** Rótulo de cada lançamento do jogo (Buy-in, Late, Rebuy, Fichas...), por id. */
+  descricoes?: Record<string, string>
+  /** Cashouts lançados pelo jogo (já somados ao cashout do clube no dia). */
+  cashouts?: { id: string; valor: number; tipo: 'parcial' | 'final' | 'itm'; criado_em: string }[]
+  /** Preenchido ao finalizar o jogo; some com os botões do jogo. */
+  finalizado_em?: string
+  /** Torneio: ficou no ITM? */
+  itm?: boolean
+  criado_em?: string
+}
+export type ValoresTorneioSessao = { buyin: number; addon: number; rebuy: number; taxa: number }
+/** Única sessão aberta no momento. Fica neste aparelho até ser encerrada. */
+/** `local`: clube escolhido ao abrir a sessão (filtra os torneios e é o clube do cash). */
+export type SessaoPokerAtiva = { id?: string; data_cartao: string; mes_base: string; local?: string; iniciada_em: string; jogos: JogoSessaoPokerAtiva[] }
 export type FotoPoker = { id: string; usuario_id: string; mes_base: string; data_cartao: string; local: string; nome_arquivo: string; tipo_mime: string; storage_path: string; thumbnail_path?: string | null; criado_em: string; url?: string; thumbnailUrl: string }
 export type MetadadoContagemFotoPoker = Pick<FotoPoker, 'id' | 'mes_base' | 'data_cartao' | 'local'>
 export type LocalPokerConfig = { id?: string; nome: string; cor: string; storage_path?: string; aliases?: string[]; fotoUrl?: string; aplica_taxa?: boolean; ordem_exibicao?: number }
@@ -101,6 +131,7 @@ const STORAGE_KEYS = {
   CARTOES_PREFIX: '@fin_cartoes_controle_',
   LANCAMENTOS: '@fin_poker_lancamentos',
   SESSOES_POKER: '@fin_poker_sessoes',
+  SESSAO_POKER_ATIVA: '@fin_poker_sessao_ativa',
   CASHOUTS: '@fin_poker_cashouts',
   DIAS_POKER_BLOQUEADOS: '@fin_poker_dias_bloqueados',
   TAXA_PADRAO: '@fin_poker_taxa_padrao',
@@ -983,6 +1014,27 @@ export async function excluirSessaoPoker(dataCartao: string, mesBase: string): P
   const cashouts = carregarCashoutsPoker()
   Object.keys(cashouts).filter((key) => key === dataCartao || key.endsWith(`|${dataCartao}`)).forEach((key) => delete cashouts[key])
   setLocalItem(STORAGE_KEYS.CASHOUTS, cashouts)
+}
+
+// ==========================================
+// POKER: SESSÃO ATIVA (somente uma por vez)
+// ==========================================
+export function carregarSessaoPokerAtiva(): SessaoPokerAtiva | null {
+  const sessao = getLocalItem<SessaoPokerAtiva | null>(STORAGE_KEYS.SESSAO_POKER_ATIVA, null)
+  if (!sessao || typeof sessao.data_cartao !== 'string' || !sessao.data_cartao) return null
+  return { ...sessao, jogos: Array.isArray(sessao.jogos) ? sessao.jogos : [] }
+}
+
+export function salvarSessaoPokerAtiva(sessao: SessaoPokerAtiva | null): void {
+  if (sessao) {
+    setLocalItem(STORAGE_KEYS.SESSAO_POKER_ATIVA, sessao)
+    return
+  }
+  try {
+    if (typeof localStorage !== 'undefined') localStorage.removeItem(STORAGE_KEYS.SESSAO_POKER_ATIVA)
+  } catch (err) {
+    console.warn('Erro ao limpar a sessão ativa do Poker:', err)
+  }
 }
 
 export async function carregarSessoesPoker(): Promise<SessaoPoker[]> {
