@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState } from 'react'
 import type { ComponentProps } from 'react'
-import { ActivityIndicator, Image, ImageSourcePropType, KeyboardAvoidingView, Modal, Platform, ScrollView, StyleSheet, Text, TextInput, TouchableOpacity, View } from 'react-native'
+import { ActivityIndicator, Image, ImageSourcePropType, KeyboardAvoidingView, Linking, Modal, Platform, ScrollView, StyleSheet, Text, TextInput, TouchableOpacity, View } from 'react-native'
 import { Ionicons } from '@expo/vector-icons'
 import { supabase } from '../services/supabase'
 import { databaseProvider } from '../services/databaseProvider'
@@ -182,6 +182,8 @@ export function PokerSessaoWizard(props: Props) {
   const { visible, contexto, configuracoesLocais, taxaPadraoPercentual, dadosVisuaisLocal, onCancelar, onConfirmar } = props
   const jogoExistente = contexto?.jogoExistente
   const etapaMinima = jogoExistente ? 3 : 1
+  // Quem entrou no Late só pode fazer o Double late depois (sem Rebuy/Add-on).
+  const reentradaDouble = Boolean(jogoExistente && jogoExistente.tipo === 'torneio' && (jogoExistente.subtipos_entrada || []).some((tipo) => tipo === 'late' || tipo === 'double_late'))
   const localSessao = jogoExistente?.local || contexto?.local || ''
   const visualSessao = dadosVisuaisLocal(localSessao)
 
@@ -218,7 +220,7 @@ export function PokerSessaoWizard(props: Props) {
     setTorneioManual(false)
     setNomeManual(existente?.torneio_nome || '')
     setValorTexto('')
-    setCampos(existente?.tipo === 'torneio' ? camposDosValores(existente.torneio_valores) : CAMPOS_VAZIOS)
+    setCampos(existente?.tipo === 'torneio' ? camposDosValores(existente.torneio_valores, existente.torneio_double_late || 0) : CAMPOS_VAZIOS)
     setEntrada('buyin')
     setComTaxa(true)
     setComRebuy(false)
@@ -258,12 +260,13 @@ export function PokerSessaoWizard(props: Props) {
   // Total do torneio montado pelas opções; o campo Total continua editável.
   const totalTorneioCalculado = useMemo(() => {
     const { buyin, addon, rebuy, taxa } = valores
+    if (reentradaDouble) return parseValor(campos.double)
     if (jogoExistente) return reentrada === 'rebuy' ? rebuy : addon
     if (entrada === 'double_late') return parseValor(campos.double)
     const extras = (comRebuy ? rebuy : 0) + (comTaxa ? taxa : 0)
     return buyin + (entrada === 'late' ? addon : 0) + extras
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [valores.buyin, valores.addon, valores.rebuy, valores.taxa, campos.double, jogoExistente, entrada, comTaxa, comRebuy, reentrada])
+  }, [valores.buyin, valores.addon, valores.rebuy, valores.taxa, campos.double, jogoExistente, entrada, comTaxa, comRebuy, reentrada, reentradaDouble])
 
   useEffect(() => {
     if (modalidade === 'torneio') setValorTexto(valorCampo(arredondar(totalTorneioCalculado)))
@@ -274,6 +277,7 @@ export function PokerSessaoWizard(props: Props) {
 
   const descricaoEntrada = () => {
     if (modalidade === 'cash') return jogoExistente ? 'Fichas' : 'Buy-in'
+    if (reentradaDouble) return 'Double late'
     if (jogoExistente) return reentrada === 'rebuy' ? 'Rebuy' : 'Add-on'
     const base = entrada === 'buyin' ? 'Buy-in' : entrada === 'late' ? 'Late' : 'Double late'
     if (entrada === 'double_late') return base
@@ -354,7 +358,7 @@ export function PokerSessaoWizard(props: Props) {
         torneio_hora: jogoExistente?.torneio_hora ?? (torneio?.hora_inicio ? String(torneio.hora_inicio).slice(0, 5) : undefined),
         torneio_valores: modalidade === 'torneio' ? valores : undefined,
         descricao: descricaoEntrada(),
-        subtipo: modalidade === 'cash' ? (jogoExistente ? 'fichas' : 'buyin') : jogoExistente ? reentrada : entrada,
+        subtipo: modalidade === 'cash' ? (jogoExistente ? 'fichas' : 'buyin') : reentradaDouble ? 'double_late' : jogoExistente ? reentrada : entrada,
         torneio_double_late: modalidade === 'torneio' && temDoubleLate ? parseValor(campos.double) : undefined,
         valor,
         taxaCartao,
@@ -373,7 +377,7 @@ export function PokerSessaoWizard(props: Props) {
 
   const tituloJogoExistente = jogoExistente
     ? jogoExistente.tipo === 'torneio'
-      ? `Rebuy · ${jogoExistente.torneio_nome || 'Torneio'}`
+      ? `${reentradaDouble ? 'Double late' : 'Rebuy'} · ${jogoExistente.torneio_nome || 'Torneio'}`
       : `Adicionar fichas · ${rotuloVarianteCash(jogoExistente.variante) || 'Cash'}`
     : ''
 
@@ -493,6 +497,10 @@ export function PokerSessaoWizard(props: Props) {
   </View>
 
   const renderEtapa3Torneio = () => {
+    if (reentradaDouble) return <View style={{ gap: 12 }}>
+      <Text style={st.ajuda}>{`Você entrou no Late, então a reentrada é o Double late: valor fixo, já com taxa (${moeda(parseValor(campos.double))}).`}</Text>
+      {renderCampoValor('Total')}
+    </View>
     if (jogoExistente) return <View style={{ gap: 12 }}>
       <View style={st.segmento}>
         {(['rebuy', 'addon'] as const).map((opcao) => {
@@ -521,6 +529,11 @@ export function PokerSessaoWizard(props: Props) {
           <Ionicons name={valoresAbertos ? 'chevron-up' : 'create-outline'} size={16} color={colors.primary} />
         </TouchableOpacity>
         {valoresAbertos && renderValoresTorneio(chavesValores)}
+        {valoresAbertos && typeof torneio?.url_origem === 'string' && torneio.url_origem.trim() !== '' && <TouchableOpacity accessibilityRole="link" accessibilityLabel="Abrir página do torneio" style={st.urlTorneio} onPress={() => void Linking.openURL(String(torneio.url_origem))}>
+          <Ionicons name="link-outline" size={15} color={colors.primary} />
+          <Text numberOfLines={1} style={st.urlTorneioTexto}>{String(torneio.url_origem).replace(/^https?:\/\//, '')}</Text>
+          <Ionicons name="open-outline" size={14} color={colors.primary} />
+        </TouchableOpacity>}
       </View>
       {opcoes.map((opcao) => {
         const ativo = entrada === opcao.valor
@@ -667,6 +680,8 @@ const st = StyleSheet.create({
   valoresLinha: { flexDirection: 'row', gap: 6 },
   valorItem: { flex: 1, minWidth: 0, gap: 3 },
   valoresCaixa: { borderRadius: 12, borderWidth: 1, borderColor: colors.border, backgroundColor: colors.background, padding: 10, gap: 8 },
+  urlTorneio: { flexDirection: 'row', alignItems: 'center', gap: 6, paddingTop: 8, borderTopWidth: 1, borderTopColor: colors.border },
+  urlTorneioTexto: { flex: 1, minWidth: 0, fontSize: 12, fontWeight: '700', color: colors.primary, textDecorationLine: 'underline' },
   valoresResumo: { flexDirection: 'row', alignItems: 'center', gap: 8, minHeight: 28 },
   valoresResumoTexto: { flex: 1, minWidth: 0, fontSize: 12, fontWeight: '700', color: colors.textSecondary },
   checksUnicos: { flexDirection: 'row', flexWrap: 'wrap', gap: 8 },

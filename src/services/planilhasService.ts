@@ -80,12 +80,16 @@ export type JogoSessaoPokerAtiva = {
   torneio_valores?: ValoresTorneioSessao
   /** Cash game: Texas ou Omaha. */
   variante?: 'texas' | 'omaha'
+  /** Tipos das entradas já lançadas (buyin, late, double_late, rebuy, addon, fichas). */
+  subtipos_entrada?: string[]
+  /** Valor fixo do Double late do torneio, quando existe. */
+  torneio_double_late?: number
   /** Lançamentos extras do mesmo jogo (rebuys, add-ons, fichas). */
   lancamento_ids?: string[]
   /** Rótulo de cada lançamento do jogo (Buy-in, Late, Rebuy, Fichas...), por id. */
   descricoes?: Record<string, string>
   /** Cashouts lançados pelo jogo (já somados ao cashout do clube no dia). */
-  cashouts?: { id: string; valor: number; tipo: 'parcial' | 'final' | 'itm'; criado_em: string }[]
+  cashouts?: { id: string; valor: number; tipo: 'parcial' | 'final' | 'itm' | 'ajuste'; criado_em: string }[]
   /** Preenchido ao finalizar o jogo; some com os botões do jogo. */
   finalizado_em?: string
   /** Torneio: ficou no ITM? */

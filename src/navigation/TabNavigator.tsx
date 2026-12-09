@@ -1,5 +1,6 @@
 import { createBottomTabNavigator } from '@react-navigation/bottom-tabs'
 import { createNativeStackNavigator } from '@react-navigation/native-stack'
+import { useEffect, useState } from 'react'
 import { ActivityIndicator, Text, TouchableOpacity, View } from 'react-native'
 import { useSafeAreaInsets } from 'react-native-safe-area-context'
 import { Ionicons, MaterialCommunityIcons } from '@expo/vector-icons'
@@ -16,6 +17,7 @@ import type { ModuleKey } from '../services/ModuleAccessProvider'
 import { notify } from '../utils/notify'
 import { useLayoutMode } from '../services/LayoutModeProvider'
 import { DesktopSidebar } from './DesktopSidebar'
+import { existeSessaoPokerAtiva } from '../services/pokerSessoesService'
 
 
 export type BottomTabParamList = {
@@ -59,8 +61,17 @@ function TabNavigatorContent() {
   // Use only the real safe-area inset. Adding a minimum on web created an
   // extra strip below the tab bar, making its bottom edge look clipped.
   const bottomInset = insets.bottom
-  if (!carregado) return <View style={{ flex: 1, alignItems: 'center', justifyContent: 'center', backgroundColor: colors.background }}><ActivityIndicator color={colors.primary} /></View>
-  const primeiraTelaAtiva = acesso.todo ? 'TodoTab' : acesso.agenda ? 'AgendaTab' : acesso.poker ? 'PokerTab' : acesso.financeiro ? 'FinanceiroTab' : 'ConfiguracoesTab'
+  // Com uma sessão de Poker aberta, o app abre direto na tela da sessão.
+  const [sessaoPokerAtiva, setSessaoPokerAtiva] = useState<boolean | null>(null)
+  useEffect(() => {
+    if (!carregado) return
+    if (!acesso.poker) { setSessaoPokerAtiva(false); return }
+    let cancelado = false
+    existeSessaoPokerAtiva().then((ativa) => { if (!cancelado) setSessaoPokerAtiva(ativa) })
+    return () => { cancelado = true }
+  }, [carregado, acesso.poker])
+  if (!carregado || sessaoPokerAtiva === null) return <View style={{ flex: 1, alignItems: 'center', justifyContent: 'center', backgroundColor: colors.background }}><ActivityIndicator color={colors.primary} /></View>
+  const primeiraTelaAtiva = sessaoPokerAtiva ? 'PokerTab' : acesso.todo ? 'TodoTab' : acesso.agenda ? 'AgendaTab' : acesso.poker ? 'PokerTab' : acesso.financeiro ? 'FinanceiroTab' : 'ConfiguracoesTab'
   const listeners = (modulo: ModuleKey) => ({ tabPress: (event: { preventDefault: () => void }) => {
     if (acesso[modulo]) return
     event.preventDefault()

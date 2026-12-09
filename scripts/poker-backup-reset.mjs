@@ -16,6 +16,9 @@
 //
 // 4) Aplicar o schema novo (só cria tabelas, não apaga):
 //    node --env-file=.env scripts/poker-backup-reset.mjs schema
+//
+// 5) Aplicar outra migração de Poker (ex.: 006):
+//    node --env-file=.env scripts/poker-backup-reset.mjs migrar nhost/migrations/006_poker_movimentos_ajuste.sql
 import pg from 'pg'
 import fs from 'node:fs'
 import path from 'node:path'
@@ -193,6 +196,12 @@ try {
   if (modo === 'backup') await backup()
   else if (modo === 'reset') await reset()
   else if (modo === 'schema') await schema()
+  else if (modo === 'migrar') {
+    const arquivo = resto[0]
+    if (!arquivo || !/^nhost\/migrations\/0\d\d_poker_[\w-]+\.sql$/.test(arquivo)) throw new Error('Informe o arquivo: nhost/migrations/0NN_poker_*.sql')
+    await pool.query(fs.readFileSync(path.resolve(arquivo), 'utf8'))
+    console.log(`${arquivo}: aplicado`)
+  }
   else if (modo === 'contagens') console.log(JSON.stringify(await contagensPorUsuario(), null, 2))
   else throw new Error('Use: backup | reset | schema | contagens')
 } finally {

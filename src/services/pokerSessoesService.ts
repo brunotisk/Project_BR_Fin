@@ -9,7 +9,7 @@ import type { LancamentoPoker } from '../types'
 // ==========================================
 
 export type SubtipoEntradaPoker = 'buyin' | 'late' | 'double_late' | 'rebuy' | 'addon' | 'fichas'
-export type SubtipoCashoutPoker = 'cashout_parcial' | 'cashout_final' | 'premio_itm'
+export type SubtipoCashoutPoker = 'cashout_parcial' | 'cashout_final' | 'premio_itm' | 'ajuste'
 
 export type MovimentoPokerDB = {
   id: string
@@ -202,6 +202,14 @@ export async function inserirMovimentoPoker(dados: {
 
 // ---------- Conversões para as telas ----------
 
+/** Torneio que entrou no Late (ou Double late) não aceita Rebuy/Add-on: só o Double late, se existir e ainda não foi usado. */
+export function reentradaTorneio(jogo: JogoSessaoPokerAtiva): 'rebuy' | 'double_late' | null {
+  const subtipos = jogo.subtipos_entrada || []
+  const entrouNoLate = subtipos.includes('late') || subtipos.includes('double_late')
+  if (!entrouNoLate) return 'rebuy'
+  return !subtipos.includes('double_late') && (jogo.torneio_double_late || 0) > 0 ? 'double_late' : null
+}
+
 /** Subtipo da entrada a partir da descrição do assistente ("Late + rebuy" → late). */
 export function subtipoDaDescricao(modalidade: 'cash' | 'torneio', descricao: string, rebuyDoJogo: boolean): SubtipoEntradaPoker {
   const texto = descricao.toLowerCase()
@@ -213,7 +221,7 @@ export function subtipoDaDescricao(modalidade: 'cash' | 'torneio', descricao: st
   return 'buyin'
 }
 
-const TIPO_CASHOUT: Record<string, 'parcial' | 'final' | 'itm'> = { cashout_parcial: 'parcial', cashout_final: 'final', premio_itm: 'itm', legado: 'final' }
+const TIPO_CASHOUT: Record<string, 'parcial' | 'final' | 'itm' | 'ajuste'> = { cashout_parcial: 'parcial', cashout_final: 'final', premio_itm: 'itm', ajuste: 'ajuste', legado: 'final' }
 
 /** Entradas do jogo no formato antigo de lançamento (usado nos totais, gráficos e no modal do jogo). */
 export function lancamentosDoJogoDB(jogo: JogoPokerDB, sessao: SessaoClubePokerDB): LancamentoPoker[] {
@@ -242,6 +250,8 @@ export function jogoParaVisao(jogo: JogoPokerDB, sessao: SessaoClubePokerDB): Jo
     torneio_valores: jogo.modalidade === 'torneio'
       ? { buyin: num(jogo.valor_buyin), addon: num(jogo.valor_addon), rebuy: num(jogo.valor_rebuy), taxa: num(jogo.valor_taxa) }
       : undefined,
+    subtipos_entrada: entradas.map((mov) => mov.subtipo),
+    torneio_double_late: num(jogo.valor_double_late) || undefined,
     lancamento_ids: entradas.map((mov) => mov.id),
     descricoes: Object.fromEntries(entradas.map((mov) => [mov.id, mov.descricao])),
     cashouts: jogo.movimentos.filter((mov) => mov.tipo === 'cashout').map((mov) => ({
@@ -299,4 +309,28 @@ export function derivarFormatoAntigo(sessoes: SessaoClubePokerDB[]): { lancament
 export async function excluirJogoPoker(jogoId: string) {
   const { error } = await (supabase as any).from('poker_jogos').delete().eq('id', jogoId).select('id')
   if (error) throw new Error(error.message || 'Não foi possível excluir o jogo.')
+}
+
+/** Há sessão de Poker ativa? Usado para abrir o app direto na tela da sessão (falha ou demora → false). */
+export async function existeSessaoPokerAtiva(limiteMs = 4000): Promise<boolean> {
+  const consulta = (async () => {
+    const { data, error } = await (supabase as any).from('poker_sessoes_clube').select('id').eq('status', 'ativa').limit(1)
+    return !error && Array.isArray(data) && data.length > 0
+  })().catch(() => false)
+  const limite = new Promise<boolean>((resolve) => setTimeout(() => resolve(false), limiteMs))
+  return Promise.race([consulta, limite])
+}
+
+/** Edita valores de movimentos e exclui os marcados (tela de detalhes do jogo finalizado). */
+export async function editarMovimentosPoker(alteracoes: { id: string; valor: number; taxa_cartao?: number }[], excluidos: string[]) {
+  for (const alteracao of alteracoes) {
+    const campos: Record<string, number> = { valor: Math.round(alteracao.valor * 100) / 100 }
+    if (alteracao.taxa_cartao !== undefined) campos.taxa_cartao = Math.round(alteracao.taxa_cartao * 100) / 100
+    const { error } = await (supabase as any).from('poker_movimentos').update(campos).eq('id', alteracao.id).select('id')
+    if (error) throw new Error(error.message || 'Não foi possível salvar a alteração.')
+  }
+  if (excluidos.length > 0) {
+    const { error } = await (supabase as any).from('poker_movimentos').delete().in('id', excluidos).select('id')
+    if (error) throw new Error(error.message || 'Não foi possível excluir o lançamento.')
+  }
 }

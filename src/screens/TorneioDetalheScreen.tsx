@@ -46,22 +46,6 @@ const valorMoeda = (value: any) => value === null || value === undefined || valu
   ? '—'
   : Number(value).toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' })
 
-function formatarData(valor: any) {
-  if (!valor) return '—'
-  const texto = String(valor)
-  const correspondencia = texto.match(/^(\d{4})-(\d{2})-(\d{2})(?:[T ](\d{2}:\d{2}))?/)
-  if (correspondencia) return `${correspondencia[3]}/${correspondencia[2]}/${correspondencia[1]}${correspondencia[4] ? ` ${correspondencia[4]}` : ''}`
-  return texto
-}
-
-function exibirCampo(campo: CampoTorneio, valor: any) {
-  if (valor === null || valor === undefined || valor === '') return '—'
-  if (campo.tipo === 'dec') return valorMoeda(valor)
-  if (campo.tipo === 'dt') return formatarData(valor)
-  if (campo.tipo === 'int') return Number(valor).toLocaleString('pt-BR')
-  return String(valor)
-}
-
 export function TorneioDetalheScreen({ route }: Props) {
   const { modo } = useLayoutMode()
   const desktop = modo === 'desktop'
@@ -115,7 +99,7 @@ export function TorneioDetalheScreen({ route }: Props) {
   const camposPreenchidos = camposDetalhe
     .map((campo) => ({ ...campo, valor: torneio[campo.chave] }))
     .filter((campo) => campo.valor !== null && campo.valor !== undefined && campo.valor !== '')
-  const camposCurtos = camposPreenchidos.filter((campo) => campo.tipo !== 'area')
+  const linhasDetalhe = montarLinhasDetalhe(torneio)
   const camposLongos = camposPreenchidos.filter((campo) => campo.tipo === 'area')
   const cor = /^#[\da-fA-F]{6}$/.test(String(torneio.clube_cor)) ? String(torneio.clube_cor) : colors.primary
   const corTexto = corClara(cor) ? '#1F2622' : '#FFFFFF'
@@ -148,23 +132,52 @@ export function TorneioDetalheScreen({ route }: Props) {
       </View>
     </View>
 
-    {camposCurtos.length ? <View style={styles.section}>
+    <View style={styles.section}>
       <Text style={styles.sectionTitle}>Detalhes</Text>
       <View style={[styles.detailList, desktop && styles.detailListDesktop]}>
-        {camposCurtos.map((campo) => <View key={campo.chave} style={[styles.detailRow, desktop && styles.detailRowDesktop]}>
-          <Text style={styles.detailLabel}>{campo.rotulo}</Text>
-          {campo.chave === 'url_origem'
-            ? <TouchableOpacity accessibilityRole="link" onPress={() => void Linking.openURL(String(campo.valor))} style={styles.linkButton}><Text style={styles.link}>Abrir página</Text><Ionicons name="open-outline" size={13} color={colors.primary} /></TouchableOpacity>
-            : <Text selectable style={styles.detailValue}>{exibirCampo(campo, campo.valor)}</Text>}
+        {linhasDetalhe.map((linha) => <View key={linha.rotulo} style={[styles.detailRow, desktop && styles.detailRowDesktop]}>
+          <Text style={styles.detailLabel}>{linha.rotulo}{linha.fichas ? <Text style={styles.detailChips}> ({linha.fichas} fichas)</Text> : null}</Text>
+          {linha.link
+            ? <TouchableOpacity accessibilityRole="link" onPress={() => void Linking.openURL(linha.link!)} style={styles.linkButton}><Text style={styles.link}>Abrir página</Text><Ionicons name="open-outline" size={13} color={colors.primary} /></TouchableOpacity>
+            : <Text selectable style={styles.detailValue}>{linha.valor}</Text>}
         </View>)}
       </View>
-    </View> : null}
+    </View>
 
     {camposLongos.map((campo) => <View key={campo.chave} style={styles.section}>
       <Text style={styles.sectionTitle}>{campo.rotulo}</Text>
       <Text selectable style={styles.longText}>{String(campo.valor)}</Text>
     </View>)}
   </ScrollView>
+}
+
+const preenchido = (valor: any) => valor !== null && valor !== undefined && valor !== ''
+const fichas = (valor: any) => preenchido(valor) && Number(valor) ? Number(valor).toLocaleString('pt-BR') : ''
+
+type LinhaDetalhe = { rotulo: string; valor: string; fichas?: string; link?: string }
+
+function montarLinhasDetalhe(torneio: Record<string, any>): LinhaDetalhe[] {
+  const fim = String(torneio.fim_inscricao || '').match(/^(\d{4})-(\d{2})-(\d{2})(?:[T ](\d{2}:\d{2}))?/)
+  // Mostra só o horário; a data aparece entre parênteses quando não é o dia do torneio (ex.: 02:45 do dia seguinte).
+  let fimInscricao = preenchido(torneio.fim_inscricao) ? String(torneio.fim_inscricao) : '—'
+  if (fim) {
+    const mesmoDia = `${fim[1]}-${fim[2]}-${fim[3]}` === String(torneio.data || '').slice(0, 10)
+    const dia = `${fim[3]}/${fim[2]}`
+    fimInscricao = fim[4] ? (mesmoDia ? fim[4] : `${fim[4]} (${dia})`) : dia
+  }
+  const nivel = preenchido(torneio.duracao_nivel_txt) ? String(torneio.duracao_nivel_txt) : preenchido(torneio.duracao_nivel_min) ? `${torneio.duracao_nivel_min} min` : '—'
+  const linhas: LinhaDetalhe[] = [
+    { rotulo: 'Fim da inscrição', valor: fimInscricao },
+    { rotulo: 'Nível', valor: nivel },
+    { rotulo: 'Buy-in', valor: valorMoeda(torneio.buyin_valor), fichas: fichas(torneio.buyin_fichas) },
+    { rotulo: 'Rebuy', valor: valorMoeda(torneio.rebuy_valor), fichas: fichas(torneio.rebuy_fichas) },
+    { rotulo: 'Add-on', valor: valorMoeda(torneio.addon_valor), fichas: fichas(torneio.addon_fichas) },
+    { rotulo: 'Bônus chip', valor: valorMoeda(torneio.bonus_chip_valor), fichas: fichas(torneio.bonus_chip_fichas) },
+    { rotulo: 'DoubleLate', valor: valorMoeda(torneio.double_late_valor), fichas: fichas(torneio.double_late_fichas) },
+    { rotulo: 'KO', valor: valorMoeda(torneio.ko_valor), fichas: fichas(torneio.ko_fichas) }
+  ]
+  if (preenchido(torneio.url_origem)) linhas.push({ rotulo: 'Link de origem', valor: '', link: String(torneio.url_origem) })
+  return linhas
 }
 
 function horaCurta(valor: any) {
@@ -211,6 +224,7 @@ const styles = {
   detailRow: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 12, paddingVertical: 9, borderBottomWidth: 1, borderBottomColor: colors.border } as const,
   detailRowDesktop: { width: '47%' } as const,
   detailLabel: { flexShrink: 1, color: colors.muted, fontSize: 12, fontWeight: '600' as const },
+  detailChips: { color: colors.textSecondary, fontSize: 12, fontWeight: '700' as const },
   detailValue: { flexShrink: 1, color: colors.text, fontSize: 13, fontWeight: '700' as const, textAlign: 'right' as const },
   longText: { color: colors.text, fontSize: 13, lineHeight: 20 },
   linkButton: { flexDirection: 'row', alignItems: 'center', gap: 4 } as const,

@@ -238,15 +238,29 @@ try {
     ['preferencias_acesso_modulos', 'poker_ativo'],
     ['categorias', 'grupo_id']
   ]
+  // Agenda de torneios (somente leitura): toda coluna nova de torneio_resumo e
+  // torneio_detalhe entra na permissão de leitura (ex.: double_late_valor, ko_valor).
+  for (const tableName of ['torneio_resumo', 'torneio_detalhe']) {
+    const tableInfo = tables.find((table) => table.name === tableName)
+    for (const column of tableInfo?.columns || []) colunasAcrescentadas.push([tableName, column])
+  }
+  // Agrupa por tabela para recriar cada permissão uma única vez com todas as colunas novas.
+  const colunasPorTabela = new Map()
   for (const [tableName, newColumn] of colunasAcrescentadas) {
+    colunasPorTabela.set(tableName, [...(colunasPorTabela.get(tableName) || []), newColumn])
+  }
+  for (const [tableName, newColumns] of colunasPorTabela) {
     const tableInfo = tables.find((table) => table.name === tableName)
     const tableMetadata = (currentSource.tables || []).find((item) => item.table.schema === 'public' && item.table.name === tableName)
-    if (!tableInfo?.columns.includes(newColumn) || !tableMetadata) continue
+    const existentes = newColumns.filter((column) => tableInfo?.columns.includes(column))
+    if (!existentes.length || !tableMetadata) continue
     const tableRef = { schema: 'public', name: tableName }
     for (const [operation, key] of [['select', 'select_permissions'], ['insert', 'insert_permissions'], ['update', 'update_permissions']]) {
       const permissionEntry = (tableMetadata[key] || []).find((item) => item.role === role)
       const columns = permissionEntry?.permission?.columns
-      if (Array.isArray(columns) && !columns.includes(newColumn)) {
+      const faltando = Array.isArray(columns) ? existentes.filter((column) => !columns.includes(column)) : []
+      if (faltando.length) {
+        console.log(`Liberando ${operation} de ${tableName}: ${faltando.join(', ')}`)
         commands.push({
           type: `pg_drop_${operation}_permission`,
           args: { source, table: tableRef, role }
@@ -257,7 +271,7 @@ try {
             source,
             table: tableRef,
             role,
-            permission: { ...permissionEntry.permission, columns: [...columns, newColumn] }
+            permission: { ...permissionEntry.permission, columns: [...columns, ...faltando] }
           }
         })
       }

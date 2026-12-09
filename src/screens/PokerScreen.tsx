@@ -57,6 +57,7 @@ import {
   criarJogoPoker,
   criarSessaoClubePoker,
   derivarFormatoAntigo,
+  editarMovimentosPoker,
   encerrarSessaoClubePoker,
   excluirJogoPoker,
   excluirSessaoClubePoker,
@@ -64,6 +65,7 @@ import {
   inserirMovimentoPoker,
   jogoParaVisao,
   lancamentosDoJogoDB,
+  reentradaTorneio,
   sessaoParaVisao,
   totaisSessaoDB
 } from '../services/pokerSessoesService'
@@ -1127,9 +1129,9 @@ export function PokerScreen() {
                     <Ionicons name="chevron-forward" size={16} color={colors.muted} />
                   </TouchableOpacity>
                   {!finalizado && <View style={ss.ativaJogoBotoes}>
-                    <TouchableOpacity accessibilityRole="button" style={ss.ativaJogoAcao} onPress={() => abrirWizardSessao(sessaoAtiva, jogo)}>
-                      <Text numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.75} style={ss.ativaJogoAcaoTexto}>{jogo.tipo === 'torneio' ? '+ Rebuy' : '+ Fichas'}</Text>
-                    </TouchableOpacity>
+                    {(jogo.tipo === 'cash' || reentradaTorneio(jogo)) && <TouchableOpacity accessibilityRole="button" style={ss.ativaJogoAcao} onPress={() => abrirWizardSessao(sessaoAtiva, jogo)}>
+                      <Text numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.75} style={ss.ativaJogoAcaoTexto}>{jogo.tipo === 'cash' ? '+ Fichas' : reentradaTorneio(jogo) === 'double_late' ? '+ Double late' : '+ Rebuy'}</Text>
+                    </TouchableOpacity>}
                     {jogo.tipo === 'cash' && <TouchableOpacity accessibilityRole="button" style={ss.ativaJogoAcao} onPress={() => setModalJogo({ jogoId: jogo.id, modo: 'parcial' })}>
                       <Text numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.75} style={ss.ativaJogoAcaoTexto}>+ Cashout parcial</Text>
                     </TouchableOpacity>}
@@ -1445,6 +1447,28 @@ export function PokerScreen() {
           onFechar={() => setModalJogo(null)}
           onAdicionarCashoutParcial={(valor) => adicionarCashoutParcialJogo(modalJogo?.jogoId || '', valor)}
           onFinalizar={(dados) => finalizarJogoSessao(modalJogo?.jogoId || '', dados)}
+          onSalvarEdicao={async (alteracoes, excluidosIds) => {
+            try {
+              await editarMovimentosPoker(alteracoes, excluidosIds)
+              await recarregarSessoesPoker()
+              setModalJogo((atual) => atual && { ...atual, modo: 'detalhes' })
+              notify('Jogo atualizado', excluidosIds.length > 0 ? `${excluidosIds.length} ${excluidosIds.length === 1 ? 'lançamento excluído' : 'lançamentos excluídos'} e valores salvos.` : 'Valores salvos.')
+            } catch (erro: any) {
+              notify('Alteração não salva', erro?.message || 'Confira sua conexão e tente novamente.')
+              throw erro
+            }
+          }}
+          onAdicionarAjuste={async (valor) => {
+            if (!jogoDB) return
+            try {
+              await inserirMovimentoPoker({ jogo_id: jogoDB.id, tipo: 'cashout', subtipo: 'ajuste', descricao: 'Ajuste', valor, mes_base: sessaoDoJogo?.mes_base || undefined })
+              await recarregarSessoesPoker()
+              setModalJogo((atual) => atual && { ...atual, modo: 'detalhes' })
+            } catch (erro: any) {
+              notify('Ajuste não salvo', erro?.message || 'Confira sua conexão e tente novamente.')
+              throw erro
+            }
+          }}
         />
       })()}
 
