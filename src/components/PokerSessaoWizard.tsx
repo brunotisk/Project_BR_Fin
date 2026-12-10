@@ -191,6 +191,8 @@ export function PokerSessaoWizard(props: Props) {
   const [modalidade, setModalidade] = useState<ModalidadeSessao | null>(null)
   // Etapa 2
   const [variante, setVariante] = useState<VarianteCash | null>(null)
+  // Torneios do dia anterior (buy-in em torneio que começou antes da virada do dia).
+  const [ontem, setOntem] = useState<{ aberto: boolean; carregando: boolean; erro: string; torneios: TorneioAgenda[]; carregado: boolean }>({ aberto: false, carregando: false, erro: '', torneios: [], carregado: false })
   const [agenda, setAgenda] = useState<{ carregando: boolean; erro: string; clubes: ClubeAgenda[]; torneios: TorneioAgenda[]; carregado: boolean }>({ carregando: false, erro: '', clubes: [], torneios: [], carregado: false })
   const [torneio, setTorneio] = useState<TorneioAgenda | null>(null)
   const [torneioManual, setTorneioManual] = useState(false)
@@ -231,6 +233,7 @@ export function PokerSessaoWizard(props: Props) {
     setAplicarTaxaCartao(true)
     setSalvando(false)
     setAgenda({ carregando: false, erro: '', clubes: [], torneios: [], carregado: false })
+    setOntem({ aberto: false, carregando: false, erro: '', torneios: [], carregado: false })
   }, [visible, contexto])
 
   // Busca os torneios da agenda só quando a modalidade torneio é escolhida.
@@ -405,6 +408,40 @@ export function PokerSessaoWizard(props: Props) {
     })}
   </View>
 
+  const dataOntemISO = (() => {
+    if (!contexto) return ''
+    const [ano, mes, dia] = contexto.dataISO.split('-').map(Number)
+    const data = new Date(ano, mes - 1, dia - 1)
+    return `${data.getFullYear()}-${String(data.getMonth() + 1).padStart(2, '0')}-${String(data.getDate()).padStart(2, '0')}`
+  })()
+  const torneiosOntemDoLocal = ontem.torneios.filter((item) => idsClubesDaSessao.has(String(item.clube_id)))
+  const alternarOntem = () => {
+    const abrir = !ontem.aberto
+    setOntem((atual) => ({ ...atual, aberto: abrir }))
+    if (!abrir || ontem.carregado || ontem.carregando || !dataOntemISO) return
+    setOntem((atual) => ({ ...atual, carregando: true, erro: '' }))
+    carregarAgendaDoDia(dataOntemISO)
+      .then(({ torneios }) => setOntem((atual) => ({ ...atual, carregando: false, torneios, carregado: true })))
+      .catch((erro: any) => setOntem((atual) => ({ ...atual, carregando: false, erro: erro?.message || 'Não foi possível buscar os torneios de ontem.', carregado: true })))
+  }
+
+  const renderLinhaTorneio = (item: TorneioAgenda, deOntem = false) => {
+    const ativo = torneio?.id === item.id
+    const custos = [
+      numero(item.buyin_valor) > 0 ? `Buy-in ${moeda(numero(item.buyin_valor))}` : '',
+      numero(item.addon_valor) > 0 ? `Add-on ${moeda(numero(item.addon_valor))}` : '',
+      numero(item.garantido) > 0 ? `GTD ${moeda(numero(item.garantido))}` : ''
+    ].filter(Boolean).join(' · ')
+    return <TouchableOpacity key={`${deOntem ? 'ontem' : 'hoje'}-${String(item.id)}`} accessibilityRole="button" accessibilityState={{ selected: ativo }} style={[st.linhaLista, ativo && st.opcaoAtiva]} onPress={() => escolherTorneio(item)}>
+      <View style={st.hora}><Text style={st.horaTexto}>{item.hora_inicio ? String(item.hora_inicio).slice(0, 5) : '—'}</Text>{deOntem && <Text style={st.horaOntem}>ontem</Text>}</View>
+      <View style={{ flex: 1, minWidth: 0 }}>
+        <Text numberOfLines={2} style={st.opcaoTitulo}>{item.nome}</Text>
+        {custos !== '' && <Text numberOfLines={2} style={st.opcaoSub}>{custos}</Text>}
+      </View>
+      <Ionicons name="chevron-forward" size={18} color={colors.muted} />
+    </TouchableOpacity>
+  }
+
   const renderEtapa2Torneio = () => {
     if (torneioManual) return <View style={{ gap: 12 }}>
       <View>
@@ -419,27 +456,25 @@ export function PokerSessaoWizard(props: Props) {
 
     if (agenda.carregando) return <ActivityIndicator color={colors.primary} style={{ marginVertical: 28 }} />
     return <View style={{ gap: 8 }}>
-      <Text style={st.rotulo}>{`Torneios de ${visualSessao.nome} em ${contexto.dataTexto}`}</Text>
+      <View style={st.torneiosTopo}>
+        <Text style={[st.rotulo, { flex: 1, minWidth: 0 }]}>{`Torneios de ${visualSessao.nome} em ${contexto.dataTexto}`}</Text>
+        <TouchableOpacity accessibilityRole="button" accessibilityState={{ expanded: ontem.aberto }} accessibilityLabel={ontem.aberto ? 'Esconder torneios de ontem' : 'Ver torneios de ontem'} style={[st.botaoOntem, ontem.aberto && st.botaoOntemAtivo]} onPress={alternarOntem}>
+          <Ionicons name="time-outline" size={13} color={ontem.aberto ? '#fff' : colors.primary} />
+          <Text style={[st.botaoOntemTexto, ontem.aberto && { color: '#fff' }]}>Ontem</Text>
+        </TouchableOpacity>
+      </View>
       {agenda.erro !== '' && <Text style={st.erro}>{agenda.erro}</Text>}
       {!agenda.erro && torneiosDoLocal.length === 0 && <Text style={st.ajuda}>{clubesDaSessao.length === 0
         ? `${visualSessao.nome} não está cadastrado na agenda de torneios.`
         : `Nenhum torneio de ${visualSessao.nome} registrado nesta data.`}</Text>}
-      {torneiosDoLocal.map((item) => {
-        const ativo = torneio?.id === item.id
-        const custos = [
-          numero(item.buyin_valor) > 0 ? `Buy-in ${moeda(numero(item.buyin_valor))}` : '',
-          numero(item.addon_valor) > 0 ? `Add-on ${moeda(numero(item.addon_valor))}` : '',
-          numero(item.garantido) > 0 ? `GTD ${moeda(numero(item.garantido))}` : ''
-        ].filter(Boolean).join(' · ')
-        return <TouchableOpacity key={String(item.id)} accessibilityRole="button" accessibilityState={{ selected: ativo }} style={[st.linhaLista, ativo && st.opcaoAtiva]} onPress={() => escolherTorneio(item)}>
-          <View style={st.hora}><Text style={st.horaTexto}>{item.hora_inicio ? String(item.hora_inicio).slice(0, 5) : '—'}</Text></View>
-          <View style={{ flex: 1, minWidth: 0 }}>
-            <Text numberOfLines={2} style={st.opcaoTitulo}>{item.nome}</Text>
-            {custos !== '' && <Text numberOfLines={2} style={st.opcaoSub}>{custos}</Text>}
-          </View>
-          <Ionicons name="chevron-forward" size={18} color={colors.muted} />
-        </TouchableOpacity>
-      })}
+      {torneiosDoLocal.map((item) => renderLinhaTorneio(item))}
+      {ontem.aberto && <View style={{ gap: 8, marginTop: 4 }}>
+        <Text style={st.rotulo}>Torneios de ontem</Text>
+        {ontem.carregando && <ActivityIndicator color={colors.primary} />}
+        {ontem.erro !== '' && <Text style={st.erro}>{ontem.erro}</Text>}
+        {!ontem.carregando && !ontem.erro && torneiosOntemDoLocal.length === 0 && <Text style={st.ajuda}>{`Nenhum torneio de ${visualSessao.nome} registrado ontem.`}</Text>}
+        {torneiosOntemDoLocal.map((item) => renderLinhaTorneio(item, true))}
+      </View>}
       <TouchableOpacity accessibilityRole="button" style={st.linkBotao} onPress={escolherManual}>
         <Text style={st.linkTexto}>Torneio não está na lista? Lançar manualmente</Text>
       </TouchableOpacity>
@@ -640,6 +675,11 @@ export function PokerSessaoWizard(props: Props) {
 }
 
 const st = StyleSheet.create({
+  torneiosTopo: { flexDirection: 'row', alignItems: 'center', gap: 8 },
+  botaoOntem: { flexDirection: 'row', alignItems: 'center', gap: 4, paddingHorizontal: 9, paddingVertical: 4, borderRadius: 999, borderWidth: 1, borderColor: colors.primary },
+  botaoOntemAtivo: { backgroundColor: colors.primary },
+  botaoOntemTexto: { fontSize: 12, fontWeight: '800', color: colors.primary },
+  horaOntem: { fontSize: 9, fontWeight: '800', color: '#B45309', textTransform: 'uppercase' },
   fundo: { flex: 1, backgroundColor: 'rgba(23,63,53,0.45)', alignItems: 'center', justifyContent: 'center', padding: 14 },
   card: { width: '100%', maxWidth: 460, maxHeight: '92%', backgroundColor: colors.surface, borderRadius: 18, padding: 18, gap: 14 },
   cabecalho: { flexDirection: 'row', alignItems: 'center', gap: 10 },

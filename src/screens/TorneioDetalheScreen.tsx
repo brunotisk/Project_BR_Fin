@@ -124,7 +124,7 @@ export function TorneioDetalheScreen({ route }: Props) {
     <View style={styles.statsRow}>
       <View style={[styles.statBox, styles.statBoxStrong]}>
         <Text style={styles.statLabel}>Garantido</Text>
-        <Text numberOfLines={1} adjustsFontSizeToFit style={styles.statValueStrong}>{valorMoeda(torneio.garantido)}</Text>
+        <Text numberOfLines={1} adjustsFontSizeToFit style={styles.statValueStrong}>{valorMoedaSemCentavos(torneio.garantido)}</Text>
       </View>
       <View style={styles.statBox}>
         <Text style={styles.statLabel}>Buy-in + Add-on</Text>
@@ -157,17 +157,10 @@ const fichas = (valor: any) => preenchido(valor) && Number(valor) ? Number(valor
 type LinhaDetalhe = { rotulo: string; valor: string; fichas?: string; link?: string }
 
 function montarLinhasDetalhe(torneio: Record<string, any>): LinhaDetalhe[] {
-  const fim = String(torneio.fim_inscricao || '').match(/^(\d{4})-(\d{2})-(\d{2})(?:[T ](\d{2}:\d{2}))?/)
-  // Mostra só o horário; a data aparece entre parênteses quando não é o dia do torneio (ex.: 02:45 do dia seguinte).
-  let fimInscricao = preenchido(torneio.fim_inscricao) ? String(torneio.fim_inscricao) : '—'
-  if (fim) {
-    const mesmoDia = `${fim[1]}-${fim[2]}-${fim[3]}` === String(torneio.data || '').slice(0, 10)
-    const dia = `${fim[3]}/${fim[2]}`
-    fimInscricao = fim[4] ? (mesmoDia ? fim[4] : `${fim[4]} (${dia})`) : dia
-  }
   const nivel = preenchido(torneio.duracao_nivel_txt) ? String(torneio.duracao_nivel_txt) : preenchido(torneio.duracao_nivel_min) ? `${torneio.duracao_nivel_min} min` : '—'
   const linhas: LinhaDetalhe[] = [
-    { rotulo: 'Fim da inscrição', valor: fimInscricao },
+    // No lugar do antigo "Fim da inscrição": o buy-in promocional, só quando existir.
+    ...(preenchido(torneio.buyin_promo_valor) ? [{ rotulo: 'Buy-in promo', valor: valorMoeda(torneio.buyin_promo_valor) }] : []),
     { rotulo: 'Nível', valor: nivel },
     { rotulo: 'Buy-in', valor: valorMoeda(torneio.buyin_valor), fichas: fichas(torneio.buyin_fichas) },
     { rotulo: 'Rebuy', valor: valorMoeda(torneio.rebuy_valor), fichas: fichas(torneio.rebuy_fichas) },
@@ -178,6 +171,13 @@ function montarLinhasDetalhe(torneio: Record<string, any>): LinhaDetalhe[] {
   ]
   if (preenchido(torneio.url_origem)) linhas.push({ rotulo: 'Link de origem', valor: '', link: String(torneio.url_origem) })
   return linhas
+}
+
+// Valor sem ",00" quando for inteiro (ex.: R$ 50.000 em vez de R$ 50.000,00).
+function valorMoedaSemCentavos(valor: any) {
+  const numero = Number(valor)
+  if (valor === null || valor === undefined || valor === '' || !Number.isFinite(numero)) return valorMoeda(valor)
+  return numero.toLocaleString('pt-BR', { style: 'currency', currency: 'BRL', minimumFractionDigits: Number.isInteger(numero) ? 0 : 2, maximumFractionDigits: 2 })
 }
 
 function horaCurta(valor: any) {
